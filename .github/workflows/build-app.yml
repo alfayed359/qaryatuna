@@ -1,0 +1,50 @@
+name: Build app
+
+on:
+  push:
+    branches: [main, claude/app]
+    paths: ['app/**', '.github/workflows/build-app.yml']
+  workflow_dispatch:
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Flutter version
+        run: flutter --version
+      - name: Generate platform folders
+        run: |
+          flutter create --platforms=android,ios,web --org com.qaryatuna --project-name qaryatuna .
+          # Arabic app name and internet access for release builds
+          sed -i 's/android:label="qaryatuna"/android:label="القرآن يحفظ قريتنا"/' android/app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.INTERNET' android/app/src/main/AndroidManifest.xml || \
+            sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+      - run: flutter pub get
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Test
+        run: flutter test
+      - name: Build Android APK
+        run: flutter build apk --release --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qaryatuna-android
+          path: app/build/app/outputs/flutter-apk/app-release.apk
+      - name: Build web
+        run: flutter build web --release --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qaryatuna-web
+          path: app/build/web

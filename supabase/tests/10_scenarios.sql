@@ -151,4 +151,14 @@ select pg_temp.expect_error(format('select transfer_student(%L,%L)', :'farah', :
 select pg_temp.check((select (supervisor_dashboard()->>'full_halaqas')::int) = 1, 'dashboard: 1 full halaqa');
 select pg_temp.check((select count(*) from audit_logs) > 20, 'audit log recorded ' || (select count(*) from audit_logs) || ' changes');
 reset role;
+
+
+-- ── Views respect visibility ──
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false); set role authenticated;
+select pg_temp.check((select count(*) from student_overview) = 12, 'guardian overview shows his 12 students (2 + 10 test)');
+select pg_temp.check((select halaqa_name from student_overview where id = :'omar') = 'حلقة الهدى', 'overview shows halaqa name and teacher');
+select pg_temp.check((select teacher_name from student_overview where id = :'omar') is not null, 'teacher name visible to guardian');
+select pg_temp.check((select seats_taken from halaqa_overview where name='حلقة الهدى') = 10, 'halaqa overview seats 10');
+reset role;
+\echo VIEWS PASSED
 \echo ALL SCENARIOS PASSED
