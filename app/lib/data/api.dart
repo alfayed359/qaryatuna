@@ -61,9 +61,9 @@ String dayMonth(DateTime d) => '${d.day} ${_months[d.month - 1]}';
 String weekLabel(DateTime start) => '${dayMonth(start)} – ${dayMonth(start.add(const Duration(days: 6)))}';
 
 /// Signed-in user's state: profile, roles, the role being used, and lookup lists.
-class Session extends ChangeNotifier {
-  Session._();
-  static final instance = Session._();
+class AppSession extends ChangeNotifier {
+  AppSession._();
+  static final instance = AppSession._();
 
   Rec? profile;
   List<String> roles = [];

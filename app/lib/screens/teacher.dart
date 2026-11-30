@@ -16,7 +16,7 @@ class _TeacherData {
 }
 
 Future<_TeacherData> loadTeacher() async {
-  final me = Session.instance.profileId;
+  final me = AppSession.instance.profileId;
   final scope = await teacherScope(me);
   final halaqa = await db.from('halaqa_overview').select().eq('teacher_id', me).maybeSingle();
   var students = <Rec>[];
@@ -44,7 +44,7 @@ class TeacherHome extends StatelessWidget {
   Widget build(BuildContext context) => Loader<_TeacherData>(
         load: loadTeacher,
         builder: (context, d, reload) {
-          final p = Session.instance.profile ?? {};
+          final p = AppSession.instance.profile ?? {};
           final h = d.halaqa;
           final due = d.students.where((s) => !d.reportedThisWeek.contains(s['id'])).toList();
           Future<void> open(Widget w) async {
@@ -236,7 +236,7 @@ class _AssessScreenState extends State<AssessScreen> {
         goal.text = asStr(g['description']);
         goalDate = DateTime.tryParse(asStr(g['target_date'])) ?? goalDate;
       }
-      mastery = Session.instance.mastery.isNotEmpty ? asInt(Session.instance.mastery[2 < Session.instance.mastery.length ? 2 : 0]['id']) : null;
+      mastery = AppSession.instance.mastery.isNotEmpty ? asInt(AppSession.instance.mastery[2 < AppSession.instance.mastery.length ? 2 : 0]['id']) : null;
       if (mounted) setState(() => loading = false);
     }();
   }
@@ -283,7 +283,7 @@ class _AssessScreenState extends State<AssessScreen> {
                   initialValue: mastery,
                   decoration: const InputDecoration(labelText: 'مستوى الإتقان'),
                   items: [
-                    for (final m in Session.instance.mastery)
+                    for (final m in AppSession.instance.mastery)
                       DropdownMenuItem(value: asInt(m['id']), child: Text(asStr(m['name'])))
                   ],
                   onChanged: (v) => setState(() => mastery = v),
@@ -330,7 +330,7 @@ class _WeeklyReportScreenState extends State<WeeklyReportScreen> {
   @override
   void initState() {
     super.initState();
-    final m = Session.instance.mastery;
+    final m = AppSession.instance.mastery;
     mastery = m.length > 1 ? asInt(m[1]['id']) : (m.isNotEmpty ? asInt(m.first['id']) : null);
   }
 
@@ -417,7 +417,7 @@ class _WeeklyReportScreenState extends State<WeeklyReportScreen> {
             initialValue: mastery,
             decoration: const InputDecoration(labelText: 'مستوى الإتقان'),
             items: [
-              for (final m in Session.instance.mastery) DropdownMenuItem(value: asInt(m['id']), child: Text(asStr(m['name'])))
+              for (final m in AppSession.instance.mastery) DropdownMenuItem(value: asInt(m['id']), child: Text(asStr(m['name'])))
             ],
             onChanged: (v) => setState(() => mastery = v),
           ),

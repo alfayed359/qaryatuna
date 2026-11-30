@@ -54,7 +54,7 @@ class SupervisorHome extends StatelessWidget {
                 ]),
               ),
             ),
-            if (Session.instance.isMainSupervisor)
+            if (AppSession.instance.isMainSupervisor)
               NavTile('الإعدادات والقواعد', icon: Icons.settings_outlined, onTap: () => open(const SettingsScreen())),
           ]);
         },
@@ -349,7 +349,7 @@ class HalaqasScreen extends StatelessWidget {
               },
             ),
           const SizedBox(height: 14),
-          if (Session.instance.isMainSupervisor)
+          if (AppSession.instance.isMainSupervisor)
             FilledButton.icon(
               icon: const Icon(Icons.add),
               label: const Text('إنشاء حلقة'),
@@ -471,7 +471,7 @@ class _CreateHalaqaScreenState extends State<CreateHalaqaScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final s = Session.instance;
+    final s = AppSession.instance;
     return Scaffold(
       appBar: AppBar(title: const Text('إنشاء حلقة')),
       body: Loader<List<Rec>>(
@@ -552,12 +552,12 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  late int female = asInt(Session.instance.settings['female_teacher_min_age'], 14);
-  late int male = asInt(Session.instance.settings['male_teacher_min_age'], 14);
+  late int female = asInt(AppSession.instance.settings['female_teacher_min_age'], 14);
+  late int male = asInt(AppSession.instance.settings['male_teacher_min_age'], 14);
 
   @override
   Widget build(BuildContext context) {
-    final s = Session.instance;
+    final s = AppSession.instance;
     Widget ageRow(String label, int value, ValueChanged<int> on) => Card(
           child: ListTile(
             title: Text(label),

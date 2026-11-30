@@ -20,7 +20,7 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
-    final s = Session.instance;
+    final s = AppSession.instance;
     final role = s.activeRole ?? 'guardian';
     if (role != lastRole) {
       tab = 0;
@@ -57,7 +57,7 @@ class _ShellState extends State<Shell> {
   }
 
   String greeting(String role) {
-    final first = asStr(Session.instance.profile?['full_name']).split(' ').first;
+    final first = asStr(AppSession.instance.profile?['full_name']).split(' ').first;
     switch (role) {
       case 'teacher':
         return 'حساب المحفّظ';
@@ -97,7 +97,7 @@ class AccountScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = Session.instance;
+    final s = AppSession.instance;
     final p = s.profile ?? {};
     return Body([
       Card(
@@ -156,7 +156,7 @@ class ApplyTeacherScreen extends StatefulWidget {
 }
 
 class _ApplyTeacherScreenState extends State<ApplyTeacherScreen> {
-  String gender = asStr(Session.instance.profile?['gender']).isEmpty ? 'm' : asStr(Session.instance.profile?['gender']);
+  String gender = asStr(AppSession.instance.profile?['gender']).isEmpty ? 'm' : asStr(AppSession.instance.profile?['gender']);
   List<AyahRange> claimed = [];
 
   @override
@@ -227,7 +227,7 @@ class _RegisterOnBehalfScreenState extends State<RegisterOnBehalfScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final areas = Session.instance.areas;
+    final areas = AppSession.instance.areas;
     return Scaffold(
       appBar: AppBar(title: const Text('تسجيل ولي أمر بالنيابة')),
       body: Body([

@@ -11,7 +11,7 @@ import 'ui/widgets.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (AppConfig.supabaseAnonKey.isNotEmpty) {
-    await Supabase.initialize(url: AppConfig.supabaseUrl, anonKey: AppConfig.supabaseAnonKey);
+    await Supabase.initialize(url: AppConfig.supabaseUrl, publishableKey: AppConfig.supabaseAnonKey);
   }
   runApp(const QaryatunaApp());
 }
@@ -52,13 +52,13 @@ class _AuthGateState extends State<AuthGate> {
     db.auth.onAuthStateChange.listen((event) {
       if (event.event == AuthChangeEvent.signedIn || event.event == AuthChangeEvent.signedOut) _refresh();
     });
-    Session.instance.addListener(_onSession);
+    AppSession.instance.addListener(_onSession);
     _refresh();
   }
 
   @override
   void dispose() {
-    Session.instance.removeListener(_onSession);
+    AppSession.instance.removeListener(_onSession);
     super.dispose();
   }
 
@@ -73,9 +73,9 @@ class _AuthGateState extends State<AuthGate> {
     });
     try {
       if (db.auth.currentUser == null) {
-        Session.instance.clear();
+        AppSession.instance.clear();
       } else {
-        await Session.instance.load();
+        await AppSession.instance.load();
       }
     } catch (e) {
       error = errorText(e);
@@ -98,7 +98,7 @@ class _AuthGateState extends State<AuthGate> {
       );
     }
     if (db.auth.currentUser == null) return const WelcomeScreen();
-    if (Session.instance.profile == null) return CreateProfileScreen(onDone: _refresh);
+    if (AppSession.instance.profile == null) return CreateProfileScreen(onDone: _refresh);
     return const Shell();
   }
 }

@@ -5,7 +5,7 @@ import '../data/quran.dart';
 import '../ui/widgets.dart';
 
 Future<List<Rec>> myStudents() {
-  final me = Session.instance.profileId;
+  final me = AppSession.instance.profileId;
   return db.from('student_overview').select().or('guardian_id.eq.$me,self_profile_id.eq.$me').order('birth_year');
 }
 
@@ -26,7 +26,7 @@ class GuardianHome extends StatelessWidget {
   Widget build(BuildContext context) => Loader<List<Rec>>(
         load: myStudents,
         builder: (context, kids, reload) {
-          final hasSelf = kids.any((k) => k['self_profile_id'] == Session.instance.profileId);
+          final hasSelf = kids.any((k) => k['self_profile_id'] == AppSession.instance.profileId);
           Future<void> open(Widget w) async {
             await Navigator.push(context, MaterialPageRoute(builder: (_) => w));
             reload();
@@ -84,9 +84,9 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
     final ok = await attempt(
       context,
       () => db.rpc('add_student', params: {
-        'p_full_name': widget.self ? asStr(Session.instance.profile?['full_name']) : name.text.trim(),
-        'p_gender': widget.self ? asStr(Session.instance.profile?['gender']) : gender,
-        'p_birth_year': widget.self ? asInt(Session.instance.profile?['birth_year']) : int.parse(year.text),
+        'p_full_name': widget.self ? asStr(AppSession.instance.profile?['full_name']) : name.text.trim(),
+        'p_gender': widget.self ? asStr(AppSession.instance.profile?['gender']) : gender,
+        'p_birth_year': widget.self ? asInt(AppSession.instance.profile?['birth_year']) : int.parse(year.text),
         'p_claimed': rangesJson(claimed),
         'p_self': widget.self,
       }),
@@ -101,7 +101,7 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
         appBar: AppBar(title: Text(widget.self ? 'أضفني كطالب' : 'إضافة طفل')),
         body: Body([
           if (widget.self)
-            Note('ستُضاف كطالب بالغ باسم ${asStr(Session.instance.profile?['full_name'])}.')
+            Note('ستُضاف كطالب بالغ باسم ${asStr(AppSession.instance.profile?['full_name'])}.')
           else ...[
             const SizedBox(height: 8),
             TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم الطفل')),
@@ -365,7 +365,7 @@ class ReportCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final week = DateTime.tryParse(asStr(r['week_start'])) ?? DateTime.now();
-    final mastery = Session.instance.mastery
+    final mastery = AppSession.instance.mastery
         .firstWhere((m) => m['id'] == r['mastery_level_id'], orElse: () => {'name': ''})['name'];
     return Card(
       child: Container(
