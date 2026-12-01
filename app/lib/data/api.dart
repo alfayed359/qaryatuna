@@ -30,8 +30,18 @@ String errorText(Object e) {
 const roleLabels = {
   'guardian': 'ولي أمر',
   'teacher': 'محفّظ',
-  'supervisor_main': 'مشرف رئيسي',
-  'supervisor_assistant': 'مشرف مساعد',
+  'admin': 'المدير العام',
+  'main': 'مشرف رئيسي',
+  'assistant': 'مشرف مساعد',
+};
+
+/// What an assistant supervisor may be allowed to do in his village.
+const permissionLabels = {
+  'decide_requests': 'الموافقة على طلبات الانضمام',
+  'assess_teachers': 'اختبار المحفّظين واعتمادهم',
+  'manage_halaqas': 'إنشاء الحلقات',
+  'transfer_students': 'نقل الطلاب',
+  'register_on_behalf': 'التسجيل بالنيابة',
 };
 
 const groupLabels = {'boys': 'بنين', 'girls': 'بنات', 'men': 'رجال', 'women': 'سيدات'};
@@ -60,23 +70,35 @@ const _months = ['يناير', 'فبراير', 'مارس', 'أبريل', 'ماي
 String dayMonth(DateTime d) => '${d.day} ${_months[d.month - 1]}';
 String weekLabel(DateTime start) => '${dayMonth(start)} – ${dayMonth(start.add(const Duration(days: 6)))}';
 
-/// Signed-in user's state: profile, roles, the role being used, and lookup lists.
+/// Signed-in user's state: profile, roles, villages he supervises, the role being used, and lookup lists.
 class AppSession extends ChangeNotifier {
   AppSession._();
   static final instance = AppSession._();
 
   Rec? profile;
+  Rec? place; // village_directory row of the user's own village
   List<String> roles = [];
-  String? activeRole; // guardian / teacher / supervisor
-  List<Rec> areas = [], ageBands = [], levels = [], mastery = [];
+  List<Rec> myVillages = []; // my_villages(): villages he supervises (all of them for the admin)
+  int? currentVillage; // village shown in the supervisor screens
+  String? activeRole; // guardian / teacher / supervisor / admin
+  List<Rec> ageBands = [], levels = [], mastery = [];
   Rec settings = {};
 
   String get profileId => asStr(profile?['id']);
-  bool get isMainSupervisor => roles.contains('supervisor_main');
-  bool get isSupervisor => isMainSupervisor || roles.contains('supervisor_assistant');
+  int? get villageId => profile?['village_id'] == null ? null : asInt(profile!['village_id']);
+  bool get isAdmin => roles.contains('admin');
+  bool get isSupervisor => myVillages.isNotEmpty;
   bool get isTeacher => roles.contains('teacher');
 
+  Rec? get village => myVillages.where((v) => asInt(v['village_id']) == currentVillage).firstOrNull;
+  String get villageName => asStr(village?['village']);
+  bool get isMainHere => isAdmin || asStr(village?['role']) == 'main';
+
+  String get placeText =>
+      place == null ? 'لم تُحدد بعد' : '${place!['name']} • ${place!['markaz_name']} • ${place!['governorate_name']}';
+
   List<String> get usableRoles => [
+        if (isAdmin) 'admin',
         if (isSupervisor) 'supervisor',
         if (isTeacher) 'teacher',
         'guardian',
@@ -93,19 +115,26 @@ class AppSession extends ChangeNotifier {
     profile = await db.from('profiles').select().eq('id', linked).single();
     final r = await db.from('user_roles').select('role').eq('profile_id', linked);
     roles = [for (final x in r) asStr(x['role'])];
-    activeRole = usableRoles.contains(activeRole) ? activeRole : usableRoles.first;
     final res = await Future.wait<List<Map<String, dynamic>>>([
-      db.from('areas').select().order('sort_order'),
       db.from('age_bands').select().order('min_age'),
       db.from('levels').select().order('min_juz'),
       db.from('mastery_levels').select().order('rank'),
       db.from('settings').select().limit(1),
+      villageId == null
+          ? Future.value(<Map<String, dynamic>>[])
+          : db.from('village_directory').select().eq('id', villageId!),
     ]);
-    areas = res[0];
-    ageBands = res[1];
-    levels = res[2];
-    mastery = res[3];
-    settings = res[4].isNotEmpty ? res[4].first : {};
+    ageBands = res[0];
+    levels = res[1];
+    mastery = res[2];
+    settings = res[3].isNotEmpty ? res[3].first : {};
+    place = res[4].isNotEmpty ? res[4].first : null;
+    myVillages = [for (final v in (await db.rpc('my_villages') as List? ?? [])) Map<String, dynamic>.from(v as Map)];
+    final ids = myVillages.map((v) => asInt(v['village_id'])).toList();
+    if (!ids.contains(currentVillage)) {
+      currentVillage = ids.contains(villageId) ? villageId : ids.firstOrNull;
+    }
+    activeRole = usableRoles.contains(activeRole) ? activeRole : usableRoles.first;
     notifyListeners();
   }
 
@@ -114,16 +143,23 @@ class AppSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  void clear() {
-    profile = null;
-    roles = [];
-    activeRole = null;
+  void useVillage(int id) {
+    currentVillage = id;
     notifyListeners();
   }
 
-  String areaName(dynamic id) =>
-      asStr(areas.firstWhere((a) => a['id'] == id, orElse: () => {'name': ''})['name']);
+  void clear() {
+    profile = null;
+    place = null;
+    roles = [];
+    myVillages = [];
+    currentVillage = null;
+    activeRole = null;
+    notifyListeners();
+  }
 }
+
+Future<List<Rec>> villageAreas(int village) => db.from('areas').select().eq('village_id', village).order('sort_order');
 
 /// Current (non-superseded) ranges of a student, of the given kind.
 Future<List<AyahRange>> studentRanges(String studentId, String kind) async {

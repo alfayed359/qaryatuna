@@ -11,6 +11,7 @@ alter default privileges in schema public grant all on sequences to postgres, se
 alter default privileges in schema public grant all on functions to postgres, service_role;
 
 
+
 -- ═══════ 20261201000100_schema.sql ═══════
 -- القرآن يحفظ قريتنا — Database schema (Supabase / PostgreSQL 15+)
 -- Spec: Master Specification v0.2
@@ -1195,9 +1196,9 @@ end $$;
 
 -- Villages the caller supervises (all active villages for the general manager).
 create or replace function public.my_villages()
-returns table (village_id int, village text, markaz text, governorate text, role text)
+returns table (village_id int, village text, markaz_id int, markaz text, governorate text, role text)
 language sql stable security definer set search_path = public as $$
-  select v.id, v.name, m.name, g.name,
+  select v.id, v.name, m.id, m.name, g.name,
          case when has_role('admin') then 'admin' else vs.role end
   from villages v join markazes m on m.id = v.markaz_id join governorates g on g.id = m.governorate_id
   left join village_supervisors vs on vs.village_id = v.id and vs.profile_id = me()
@@ -1207,7 +1208,8 @@ $$;
 
 -- Teachers' public card (no phone numbers), readable by every signed-in user.
 create view public.teacher_directory as
-  select p.id, p.full_name, p.gender from profiles p
+  select p.id, p.full_name, p.gender, p.village_id, v.name as village_name, v.markaz_id
+  from profiles p left join villages v on v.id = p.village_id
   where exists (select 1 from user_roles r where r.profile_id = p.id and r.role = 'teacher');
 
 -- ═══════ 20261201000300_security.sql ═══════

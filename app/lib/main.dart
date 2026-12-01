@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'config.dart';
 import 'data/api.dart';
 import 'screens/auth.dart';
+import 'screens/place.dart';
 import 'screens/shell.dart';
 import 'ui/widgets.dart';
 
@@ -98,7 +99,9 @@ class _AuthGateState extends State<AuthGate> {
       );
     }
     if (db.auth.currentUser == null) return const WelcomeScreen();
-    if (AppSession.instance.profile == null) return CreateProfileScreen(onDone: _refresh);
+    final s = AppSession.instance;
+    if (s.profile == null) return CreateProfileScreen(onDone: _refresh);
+    if (s.villageId == null && !s.isAdmin && !s.isSupervisor) return PendingVillageScreen(onRefresh: _refresh);
     return const Shell();
   }
 }

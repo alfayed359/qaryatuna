@@ -401,7 +401,7 @@ class RequestHalaqaScreen extends StatelessWidget {
           load: () async => (await db.rpc('eligible_halaqas', params: {'p_student': student['id']})) as List<dynamic>,
           builder: (context, list, reload) => Body([
             Text(
-                'تظهر هنا الحلقات المناسبة فقط: نفس الفئة، والسن، والمستوى، وقاعدة المحفّظ، وبها مقاعد متاحة. الأقرب لمنطقتك أولاً.',
+                'تظهر هنا الحلقات المناسبة فقط: نفس الفئة، والسن، والمستوى، وقاعدة المحفّظ، وبها مقاعد متاحة. حلقات قريتك أولاً ثم قرى نفس المركز.',
                 style: const TextStyle(color: Colors.black54)),
             if (list.isEmpty) const Empty('لا توجد حلقة مناسبة بمقاعد متاحة حالياً.\nتواصل مع المشرف.'),
             for (final raw in list)
@@ -422,7 +422,10 @@ class RequestHalaqaScreen extends StatelessWidget {
                         ),
                         Text('${h['seats_taken']}/${h['capacity']}', style: const TextStyle(fontWeight: FontWeight.w800)),
                       ]),
-                      KV('المنطقة', '${h['area']}${h['same_area'] == true ? ' ✓' : ''}'),
+                      KV('المكان', [
+                        '${h['village']}${h['same_village'] == true ? ' (قريتك)' : ''}',
+                        if (h['area'] != null) '${h['area']}${h['same_area'] == true ? ' ✓' : ''}',
+                      ].join(' • ')),
                       KV('الموعد', '${daysText(h['days'])} • ${timeText(h['start_time'])}'),
                       KV('المكان', asStr(h['location_text']).isEmpty ? 'لم يُحدد' : asStr(h['location_text'])),
                       const SizedBox(height: 8),

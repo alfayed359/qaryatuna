@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config.dart';
 import '../data/api.dart';
 import '../ui/widgets.dart';
+import 'place.dart';
 
 class WelcomeScreen extends StatelessWidget {
   const WelcomeScreen({super.key});
@@ -169,20 +170,13 @@ class CreateProfileScreen extends StatefulWidget {
 
 class _CreateProfileScreenState extends State<CreateProfileScreen> {
   final name = TextEditingController(), year = TextEditingController();
+  final place = PlaceChoice();
   String gender = 'm';
-  int? area;
-  List<Rec> areas = [];
   bool busy = false;
 
-  @override
-  void initState() {
-    super.initState();
-    db.from('areas').select().order('sort_order').then((r) => setState(() => areas = r));
-  }
-
   Future<void> save() async {
-    if (name.text.trim().length < 2 || area == null) {
-      showMsg(context, 'اكتب الاسم واختر المنطقة', error: true);
+    if (name.text.trim().length < 2 || !place.ready) {
+      showMsg(context, 'اكتب الاسم واختر قريتك', error: true);
       return;
     }
     setState(() => busy = true);
@@ -190,9 +184,11 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
       await db.rpc('create_my_profile', params: {
         'p_full_name': name.text.trim(),
         'p_gender': gender,
-        'p_area_id': area,
+        'p_village': place.missing ? null : place.village,
+        'p_area': place.missing ? null : place.area,
         'p_birth_year': int.tryParse(year.text),
       });
+      if (place.missing) await place.sendRequest();
     });
     if (mounted) setState(() => busy = false);
     if (ok) widget.onDone();
@@ -213,14 +209,9 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
             selected: {gender},
             onSelectionChanged: (s) => setState(() => gender = s.first),
           ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<int>(
-            initialValue: area,
-            decoration: const InputDecoration(labelText: 'المنطقة في القرية'),
-            items: [for (final a in areas) DropdownMenuItem(value: asInt(a['id']), child: Text(asStr(a['name'])))],
-            onChanged: (v) => setState(() => area = v),
-          ),
-          const SizedBox(height: 12),
+          const Section('مكانك'),
+          const SizedBox(height: 8),
+          PlacePicker(choice: place),
           TextField(
               controller: year,
               keyboardType: TextInputType.number,

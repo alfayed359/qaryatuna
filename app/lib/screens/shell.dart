@@ -4,6 +4,7 @@ import '../data/api.dart';
 import '../data/quran.dart';
 import '../ui/widgets.dart';
 import 'guardian.dart';
+import 'place.dart';
 import 'supervisor.dart';
 import 'teacher.dart';
 
@@ -34,6 +35,10 @@ class _ShellState extends State<Shell> {
         ('الرئيسية', Icons.home_outlined, const TeacherHome()),
         ('حلقتي', Icons.groups_outlined, const TeacherHalaqa()),
       ],
+      if (role == 'admin') ...[
+        ('القرى', Icons.location_city_outlined, const AdminHome()),
+        ('الإعدادات', Icons.settings_outlined, const SettingsScreen()),
+      ],
       if (role == 'supervisor') ...[
         ('الرئيسية', Icons.home_outlined, const SupervisorHome()),
         ('الحلقات', Icons.groups_outlined, const HalaqasScreen()),
@@ -47,7 +52,7 @@ class _ShellState extends State<Shell> {
       appBar: AppBar(
         title: Text(pages[tab].$1 == 'الرئيسية' ? greeting(role) : pages[tab].$1),
       ),
-      body: KeyedSubtree(key: ValueKey('$role$tab'), child: pages[tab].$3),
+      body: KeyedSubtree(key: ValueKey('$role$tab${s.currentVillage}'), child: pages[tab].$3),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: (i) => setState(() => tab = i),
@@ -63,6 +68,8 @@ class _ShellState extends State<Shell> {
         return 'حساب المحفّظ';
       case 'supervisor':
         return 'لوحة المشرف';
+      case 'admin':
+        return 'المدير العام';
       default:
         return 'مرحباً $first';
     }
@@ -106,8 +113,12 @@ class AccountScreen extends StatelessWidget {
           child: Column(children: [
             KV('الاسم', asStr(p['full_name'])),
             KV('الموبايل', asStr(p['phone'])),
-            KV('المنطقة', s.areaName(p['area_id'])),
-            KV('الأدوار', s.roles.map((r) => roleLabels[r] ?? r).join('، ')),
+            KV('القرية', s.placeText),
+            KV('الأدوار', [
+              ...s.roles.map((r) => roleLabels[r] ?? r),
+              for (final v in s.myVillages)
+                if (!s.isAdmin) '${roleLabels[v['role']]} (${v['village']})',
+            ].join('، ')),
           ]),
         ),
       ),
@@ -118,20 +129,27 @@ class AccountScreen extends StatelessWidget {
           segments: [
             for (final r in s.usableRoles)
               ButtonSegment(
-                  value: r, label: Text(r == 'guardian' ? 'ولي أمر' : r == 'teacher' ? 'محفّظ' : 'مشرف')),
+                  value: r,
+                  label: Text(const {'guardian': 'ولي أمر', 'teacher': 'محفّظ', 'supervisor': 'مشرف', 'admin': 'المدير'}[r]!)),
           ],
           selected: {s.activeRole ?? 'guardian'},
           onSelectionChanged: (x) => s.useRole(x.first),
         ),
       ],
       const SizedBox(height: 16),
+      OutlinedButton.icon(
+        icon: const Icon(Icons.place_outlined),
+        label: const Text('تغيير قريتي'),
+        onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ChangePlaceScreen())),
+      ),
+      const SizedBox(height: 10),
       if (!s.isTeacher)
         OutlinedButton.icon(
           icon: const Icon(Icons.volunteer_activism_outlined),
           label: const Text('أرغب في التحفيظ'),
           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ApplyTeacherScreen())),
         ),
-      if (s.isTeacher || s.isSupervisor) ...[
+      if ((s.isTeacher && s.villageId != null) || s.isSupervisor) ...[
         const SizedBox(height: 10),
         OutlinedButton.icon(
           icon: const Icon(Icons.person_add_alt),
@@ -224,10 +242,18 @@ class _RegisterOnBehalfScreenState extends State<RegisterOnBehalfScreen> {
   final childName = TextEditingController(), childYear = TextEditingController();
   String gender = 'm', childGender = 'm';
   int? area;
+  List<Rec> areas = [];
+  final s = AppSession.instance;
+  late final int? village = s.activeRole == 'supervisor' ? s.currentVillage : s.villageId;
+
+  @override
+  void initState() {
+    super.initState();
+    if (village != null) villageAreas(village!).then((r) => mounted ? setState(() => areas = r) : null);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final areas = AppSession.instance.areas;
     return Scaffold(
       appBar: AppBar(title: const Text('تسجيل ولي أمر بالنيابة')),
       body: Body([
@@ -247,9 +273,11 @@ class _RegisterOnBehalfScreenState extends State<RegisterOnBehalfScreen> {
           onSelectionChanged: (x) => setState(() => gender = x.first),
         ),
         const SizedBox(height: 10),
+        KV('القرية', s.activeRole == 'supervisor' ? s.villageName : asStr(s.place?['name'])),
+        if (areas.isNotEmpty)
         DropdownButtonFormField<int>(
           initialValue: area,
-          decoration: const InputDecoration(labelText: 'المنطقة'),
+          decoration: const InputDecoration(labelText: 'المنطقة (اختياري)'),
           items: [for (final a in areas) DropdownMenuItem(value: asInt(a['id']), child: Text(asStr(a['name'])))],
           onChanged: (v) => setState(() => area = v),
         ),
@@ -277,7 +305,7 @@ class _RegisterOnBehalfScreenState extends State<RegisterOnBehalfScreen> {
         const SizedBox(height: 20),
         FilledButton(
           onPressed: () async {
-            if (area == null || name.text.trim().length < 2 || childName.text.trim().length < 2 || int.tryParse(childYear.text) == null) {
+            if (village == null || name.text.trim().length < 2 || childName.text.trim().length < 2 || int.tryParse(childYear.text) == null) {
               return showMsg(context, 'أكمل كل البيانات', error: true);
             }
             final ok = await attempt(
@@ -286,6 +314,7 @@ class _RegisterOnBehalfScreenState extends State<RegisterOnBehalfScreen> {
                 'p_full_name': name.text.trim(),
                 'p_phone': phone.text.trim(),
                 'p_gender': gender,
+                'p_village': village,
                 'p_area': area,
                 'p_children': [
                   {'name': childName.text.trim(), 'gender': childGender, 'birth_year': int.parse(childYear.text)},

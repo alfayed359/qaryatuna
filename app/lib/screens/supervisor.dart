@@ -5,13 +5,15 @@ import '../data/api.dart';
 import '../data/quran.dart';
 import '../ui/widgets.dart';
 import 'guardian.dart';
+import 'place.dart';
 
 class SupervisorHome extends StatelessWidget {
   const SupervisorHome({super.key});
 
   @override
   Widget build(BuildContext context) => Loader<Rec>(
-        load: () async => Map<String, dynamic>.from(await db.rpc('supervisor_dashboard') as Map),
+        load: () async => Map<String, dynamic>.from(
+            await db.rpc('supervisor_dashboard', params: {'p_village': AppSession.instance.currentVillage}) as Map),
         builder: (context, d, reload) {
           final missing = (d['missing_reports'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
           Future<void> open(Widget w) async {
@@ -20,6 +22,7 @@ class SupervisorHome extends StatelessWidget {
           }
 
           return Body([
+            const VillageSwitcher(),
             Stats([
               StatBox('${d['students']}', 'الطلاب (${d['awaiting_assessment']} في انتظار التقييم)'),
               StatBox('${d['teachers']}', 'المحفّظون (${d['pending_applications']} بانتظار الاعتماد)'),
@@ -54,8 +57,8 @@ class SupervisorHome extends StatelessWidget {
                 ]),
               ),
             ),
-            if (AppSession.instance.isMainSupervisor)
-              NavTile('الإعدادات والقواعد', icon: Icons.settings_outlined, onTap: () => open(const SettingsScreen())),
+            if (AppSession.instance.isMainHere)
+              NavTile('إدارة القرية: المناطق والمشرفون', icon: Icons.manage_accounts_outlined, onTap: () => open(const VillageManageScreen())),
           ]);
         },
       );
@@ -67,8 +70,9 @@ class RequestsScreen extends StatelessWidget {
   Future<List<(Rec, List<String>)>> load() async {
     final rows = await db
         .from('halaqa_requests')
-        .select('id, created_at, requested_by, student:students(id, full_name, gender, birth_year), halaqa:halaqas(id, name)')
+        .select('id, created_at, requested_by, student:students(id, full_name, gender, birth_year), halaqa:halaqas!inner(id, name, village_id)')
         .eq('status', 'pending')
+        .eq('halaqa.village_id', AppSession.instance.currentVillage!)
         .order('created_at');
     final out = <(Rec, List<String>)>[];
     for (final r in rows) {
@@ -173,9 +177,10 @@ class ApplicationsScreen extends StatelessWidget {
             await db
                 .from('teacher_applications')
                 .select('*, profile:profiles(full_name, phone), assessments:teacher_assessments(scheduled_at, created_at)')
+                .eq('village_id', AppSession.instance.currentVillage!)
                 .inFilter('status', ['pending', 'scheduled', 'retest'])
                 .order('created_at'),
-            await db.from('teacher_directory').select().order('full_name'),
+            await db.from('teacher_directory').select().eq('village_id', AppSession.instance.currentVillage!).order('full_name'),
           ),
           builder: (context, d, reload) => Body([
             const Note('الاختبار مكالمة واتساب خارج التطبيق. حدّد الموعد هنا ثم سجّل النتيجة.'),
@@ -334,14 +339,15 @@ class HalaqasScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Loader<List<Rec>>(
-        load: () => db.from('halaqa_overview').select().order('name'),
+        load: () => db.from('halaqa_overview').select().eq('village_id', AppSession.instance.currentVillage!).order('name'),
         builder: (context, list, reload) => Body([
+          const VillageSwitcher(),
           Text('${list.length} حلقة • 10 طلاب كحد أقصى', style: const TextStyle(color: Colors.black54)),
           for (final h in list)
             NavTile(
               asStr(h['name']),
               leading: Avatar(asStr(h['teacher_name']), teacher: true),
-              subtitle: '${h['teacher_name']} • ${groupLabels[h['student_group']]} ${h['age_band']} • ${h['level_name']} • ${h['area_name']}',
+              subtitle: '${h['teacher_name']} • ${groupLabels[h['student_group']]} ${h['age_band']} • ${h['level_name']}${h['area_name'] == null ? '' : ' • ${h['area_name']}'}',
               trailing: Text('${h['seats_taken']}/${h['capacity']}', style: const TextStyle(fontWeight: FontWeight.w800)),
               onTap: () async {
                 await Navigator.push(context, MaterialPageRoute(builder: (_) => HalaqaDetailScreen(halaqa: h)));
@@ -349,7 +355,7 @@ class HalaqasScreen extends StatelessWidget {
               },
             ),
           const SizedBox(height: 14),
-          if (AppSession.instance.isMainSupervisor)
+          if (AppSession.instance.isMainHere)
             FilledButton.icon(
               icon: const Icon(Icons.add),
               label: const Text('إنشاء حلقة'),
@@ -372,7 +378,7 @@ class HalaqaDetailScreen extends StatelessWidget {
         body: Loader<(List<Rec>, List<Rec>)>(
           load: () async => (
             await db.from('student_overview').select().eq('halaqa_id', halaqa['id']).order('full_name'),
-            await db.from('halaqa_overview').select().neq('id', halaqa['id']).order('name'),
+            await db.from('halaqa_overview').select().eq('markaz_id', halaqa['markaz_id']).neq('id', halaqa['id']).order('name'),
           ),
           builder: (context, d, reload) => Body([
             Card(
@@ -381,9 +387,9 @@ class HalaqaDetailScreen extends StatelessWidget {
                 child: Column(children: [
                   KV('المحفّظ', asStr(halaqa['teacher_name'])),
                   KV('الطلاب', '${groupLabels[halaqa['student_group']]} • ${halaqa['age_band']} • ${halaqa['level_name']}'),
-                  KV('المنطقة', asStr(halaqa['area_name'])),
+                  KV('المكان', '${halaqa['village_name']}${halaqa['area_name'] == null ? '' : ' • ${halaqa['area_name']}'}'),
                   KV('الموعد', '${daysText(halaqa['days'])} • ${timeText(halaqa['start_time'])}'),
-                  KV('المكان', asStr(halaqa['location_text'])),
+                  KV('مكان الجلسة', asStr(halaqa['location_text'])),
                   KV('المقاعد', '${d.$1.length}/${halaqa['capacity']}'),
                 ]),
               ),
@@ -431,7 +437,7 @@ class _TransferSheet extends StatelessWidget {
               for (var i = 0; i < targets.length; i++)
                 Card(
                   child: ListTile(
-                    title: Text('${targets[i]['name']} (${targets[i]['seats_taken']}/${targets[i]['capacity']})'),
+                    title: Text('${targets[i]['name']} • ${targets[i]['village_name']} (${targets[i]['seats_taken']}/${targets[i]['capacity']})'),
                     subtitle: Text(errs[i].isEmpty ? 'مسموح' : errs[i].join('، '),
                         style: TextStyle(color: errs[i].isEmpty ? green : redInk)),
                     trailing: FilledButton(
@@ -468,17 +474,20 @@ class _CreateHalaqaScreenState extends State<CreateHalaqaScreen> {
   String? teacher;
   String group = 'boys';
   int? band, level, area;
+  List<Rec> areas = [];
 
   @override
   Widget build(BuildContext context) {
     final s = AppSession.instance;
     return Scaffold(
-      appBar: AppBar(title: const Text('إنشاء حلقة')),
+      appBar: AppBar(title: Text('إنشاء حلقة في ${s.villageName}')),
       body: Loader<List<Rec>>(
         load: () async {
-          final teachers = await db.from('teacher_directory').select().order('full_name');
+          // Teachers of this markaz (a teacher may teach in a neighbouring village).
+          final teachers = await db.from('teacher_directory').select().eq('markaz_id', s.village!['markaz_id']).order('full_name');
           final taken = await db.from('halaqas').select('teacher_id');
           final used = {for (final t in taken) asStr(t['teacher_id'])};
+          areas = await villageAreas(s.currentVillage!);
           return teachers.where((t) => !used.contains(asStr(t['id']))).toList();
         },
         builder: (context, teachers, reload) => Body([
@@ -489,7 +498,7 @@ class _CreateHalaqaScreenState extends State<CreateHalaqaScreen> {
             decoration: const InputDecoration(labelText: 'المحفّظ'),
             items: [
               for (final t in teachers)
-                DropdownMenuItem(value: asStr(t['id']), child: Text('${t['full_name']} (${t['gender'] == 'f' ? 'محفّظة' : 'محفّظ'})'))
+                DropdownMenuItem(value: asStr(t['id']), child: Text('${t['full_name']} (${t['gender'] == 'f' ? 'محفّظة' : 'محفّظ'} • ${t['village_name'] ?? ''})'))
             ],
             onChanged: (v) => setState(() => teacher = v),
           ),
@@ -505,7 +514,7 @@ class _CreateHalaqaScreenState extends State<CreateHalaqaScreen> {
           for (final (label, list, value, assign) in [
             ('الفئة العمرية', s.ageBands, band, (int? v) => band = v),
             ('المستوى', s.levels, level, (int? v) => level = v),
-            ('المنطقة', s.areas, area, (int? v) => area = v),
+            if (areas.isNotEmpty) ('المنطقة في القرية (اختياري)', areas, area, (int? v) => area = v),
           ]) ...[
             DropdownButtonFormField<int>(
               initialValue: value,
@@ -519,7 +528,7 @@ class _CreateHalaqaScreenState extends State<CreateHalaqaScreen> {
           const SizedBox(height: 16),
           FilledButton(
             onPressed: () async {
-              if (teacher == null || band == null || level == null || area == null || name.text.trim().isEmpty) {
+              if (teacher == null || band == null || level == null || name.text.trim().isEmpty) {
                 return showMsg(context, 'أكمل كل البيانات', error: true);
               }
               final ok = await attempt(
@@ -530,6 +539,7 @@ class _CreateHalaqaScreenState extends State<CreateHalaqaScreen> {
                   'p_group': group,
                   'p_age_band': band,
                   'p_level': level,
+                  'p_village': s.currentVillage,
                   'p_area': area,
                   'p_capacity': 10,
                 }),
@@ -568,10 +578,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ]),
           ),
         );
-    return Scaffold(
-      appBar: AppBar(title: const Text('الإعدادات')),
-      body: Body([
-        const Section('قاعدة المحفّظ'),
+    return Body([
+        const Section('قاعدة المحفّظ (لكل القرى)'),
         ageRow('البنات من سن (مع محفّظة فقط)', female, (v) => female = v),
         ageRow('البنين من سن (مع محفّظ فقط)', male, (v) => male = v),
         const SizedBox(height: 10),
@@ -591,10 +599,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         for (final l in s.levels) KV(asStr(l['name']), 'من ${l['min_juz']} إلى أقل من ${l['max_juz']} جزء'),
         const Section('مقياس الإتقان'),
         Text(s.mastery.map((m) => m['name']).join(' • ')),
-        const Section('المناطق'),
-        Text(s.areas.map((a) => a['name']).join(' • ')),
-      ]),
-    );
+      ]);
   }
 }
 
@@ -610,7 +615,7 @@ class ExportScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Loader<List<Rec>>(
-        load: () => db.from('student_overview').select().order('full_name'),
+        load: () => db.from('student_overview').select().eq('village_id', AppSession.instance.currentVillage!).order('full_name'),
         builder: (context, list, reload) {
           final rows = <List<Object?>>[
             ['الاسم', 'النوع', 'السن', 'الحلقة', 'المحفّظ', 'المستوى', 'المعتمد (جزء)', 'الحالة'],
@@ -627,6 +632,7 @@ class ExportScreen extends StatelessWidget {
               ],
           ];
           return Body([
+            const VillageSwitcher(),
             Text('${list.length} طالب', style: const TextStyle(color: Colors.black54)),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
