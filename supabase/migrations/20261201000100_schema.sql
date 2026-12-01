@@ -5,12 +5,37 @@
 
 create extension if not exists pgcrypto;
 
--- ───────────── Lookups & settings ─────────────
-create table public.areas (
+-- ───────────── Places: governorate › markaz/city › village › area ─────────────
+create table public.governorates (
   id smallserial primary key,
-  name text not null unique,
-  sort_order smallint not null default 0
+  name text not null unique
 );
+
+create table public.markazes (                 -- مركز أو مدينة
+  id serial primary key,
+  governorate_id smallint not null references public.governorates(id),
+  name text not null check (length(trim(name)) between 2 and 60),
+  unique (governorate_id, name)
+);
+
+create table public.villages (
+  id serial primary key,
+  markaz_id int not null references public.markazes(id),
+  name text not null check (length(trim(name)) between 2 and 60),
+  status text not null default 'active' check (status in ('active','closed')),
+  created_at timestamptz not null default now(),
+  unique (markaz_id, name)
+);
+
+create table public.areas (                    -- منطقة داخل القرية (اختيارية)
+  id serial primary key,
+  village_id int not null references public.villages(id) on delete cascade,
+  name text not null check (length(trim(name)) between 1 and 60),
+  sort_order smallint not null default 0,
+  unique (village_id, name)
+);
+
+-- ───────────── Lookups & settings ─────────────
 
 create table public.age_bands (
   id smallserial primary key,
@@ -78,7 +103,8 @@ create table public.profiles (
   phone text not null unique check (phone ~ '^\+201[0125][0-9]{8}$'),  -- Egyptian mobile, E.164
   gender char(1) not null check (gender in ('m','f')),
   birth_year smallint check (birth_year between 1920 and 2030),
-  area_id smallint references public.areas(id),
+  village_id int references public.villages(id),      -- null until the village is approved
+  area_id int references public.areas(id),
   status text not null default 'active' check (status in ('active','pending_claim','disabled')),
   created_by uuid references public.profiles(id),
   created_at timestamptz not null default now()
@@ -86,20 +112,48 @@ create table public.profiles (
 
 create table public.user_roles (
   profile_id uuid not null references public.profiles(id) on delete cascade,
-  role text not null check (role in ('guardian','teacher','supervisor_main','supervisor_assistant')),
+  role text not null check (role in ('guardian','teacher','admin')),   -- admin = المدير العام
   granted_by uuid references public.profiles(id),
   granted_at timestamptz not null default now(),
   primary key (profile_id, role)
 );
 
--- What an assistant supervisor may do. The main supervisor can do everything.
+-- Supervisors are per village: one or more main supervisors and assistants.
+create table public.village_supervisors (
+  village_id int not null references public.villages(id) on delete cascade,
+  profile_id uuid not null references public.profiles(id) on delete cascade,
+  role text not null check (role in ('main','assistant')),
+  granted_by uuid references public.profiles(id),
+  granted_at timestamptz not null default now(),
+  primary key (village_id, profile_id)
+);
+create index on public.village_supervisors (profile_id);
+
+-- What an assistant may do in his village. A main supervisor can do everything there.
 create table public.supervisor_permissions (
+  village_id int not null references public.villages(id) on delete cascade,
   profile_id uuid not null references public.profiles(id) on delete cascade,
   permission text not null check (permission in
     ('decide_requests','register_on_behalf','view_reports','export','transfer_students','manage_halaqas','assess_teachers')),
   granted_by uuid references public.profiles(id),
-  primary key (profile_id, permission)
+  primary key (village_id, profile_id, permission)
 );
+
+-- Anyone may ask for his village to be added; the general manager (admin) approves.
+create table public.village_requests (
+  id uuid primary key default gen_random_uuid(),
+  requested_by uuid not null references public.profiles(id),
+  governorate_id smallint not null references public.governorates(id),
+  markaz_name text not null check (length(trim(markaz_name)) between 2 and 60),
+  village_name text not null check (length(trim(village_name)) between 2 and 60),
+  status text not null default 'pending' check (status in ('pending','approved','rejected')),
+  village_id int references public.villages(id),
+  decided_by uuid references public.profiles(id),
+  decision_reason text,
+  created_at timestamptz not null default now(),
+  decided_at timestamptz
+);
+create unique index one_pending_village_request on public.village_requests (requested_by) where status = 'pending';
 
 -- ───────────── Students ─────────────
 create table public.students (
@@ -110,7 +164,8 @@ create table public.students (
   full_name text not null check (length(trim(full_name)) between 2 and 80),
   gender char(1) not null check (gender in ('m','f')),
   birth_year smallint not null check (birth_year between 1920 and 2030),
-  area_id smallint references public.areas(id),
+  village_id int not null references public.villages(id),
+  area_id int references public.areas(id),
   status text not null default 'awaiting_assessment'
     check (status in ('awaiting_assessment','assessed','requested','active','stopped')),
   mastery_level_id smallint references public.mastery_levels(id),
@@ -119,6 +174,7 @@ create table public.students (
   unique (self_profile_id)
 );
 create index on public.students (guardian_id);
+create index on public.students (village_id);
 
 -- Memorization as ayah ranges on the global index (1..6236).
 -- kind = claimed (declared by guardian/applicant) or approved (after an assessment).
@@ -160,6 +216,7 @@ create table public.teacher_applications (
   id uuid primary key default gen_random_uuid(),
   profile_id uuid not null references public.profiles(id),
   teacher_gender char(1) not null check (teacher_gender in ('m','f')),
+  village_id int not null references public.villages(id),     -- the village whose supervisor tests him
   status text not null default 'pending' check (status in ('pending','scheduled','approved','retest','rejected')),
   created_at timestamptz not null default now()
 );
@@ -188,7 +245,8 @@ create table public.halaqas (
   student_group text not null check (student_group in ('boys','girls','men','women')),
   age_band_id smallint not null references public.age_bands(id),
   level_id smallint not null references public.levels(id),
-  area_id smallint not null references public.areas(id),
+  village_id int not null references public.villages(id),   -- where the halaqa meets (teacher may live elsewhere)
+  area_id int references public.areas(id),
   days smallint[] not null default '{}',        -- 0 = Saturday … 6 = Friday
   start_time time,
   duration_min smallint check (duration_min between 15 and 300),

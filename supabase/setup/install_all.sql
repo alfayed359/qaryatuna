@@ -1,5 +1,14 @@
--- القرآن يحفظ قريتنا — تركيب قاعدة البيانات كاملة (نسخة واحدة من ملفات migrations الأربعة بالترتيب)
--- Paste ALL of this into Supabase › SQL Editor and press Run, once.
+-- القرآن يحفظ قريتنا — تركيب قاعدة البيانات كاملة (كل ملفات migrations بالترتيب)
+-- Paste ALL of this into Supabase › SQL Editor and press Run.
+-- ⚠ It first ERASES everything in the public schema (safe now: no real data yet).
+
+drop schema if exists public cascade;
+create schema public;
+grant usage on schema public to postgres, anon, authenticated, service_role;
+grant all on schema public to postgres, service_role;
+alter default privileges in schema public grant all on tables to postgres, service_role;
+alter default privileges in schema public grant all on sequences to postgres, service_role;
+alter default privileges in schema public grant all on functions to postgres, service_role;
 
 
 -- ═══════ 20261201000100_schema.sql ═══════
@@ -10,12 +19,37 @@
 
 create extension if not exists pgcrypto;
 
--- ───────────── Lookups & settings ─────────────
-create table public.areas (
+-- ───────────── Places: governorate › markaz/city › village › area ─────────────
+create table public.governorates (
   id smallserial primary key,
-  name text not null unique,
-  sort_order smallint not null default 0
+  name text not null unique
 );
+
+create table public.markazes (                 -- مركز أو مدينة
+  id serial primary key,
+  governorate_id smallint not null references public.governorates(id),
+  name text not null check (length(trim(name)) between 2 and 60),
+  unique (governorate_id, name)
+);
+
+create table public.villages (
+  id serial primary key,
+  markaz_id int not null references public.markazes(id),
+  name text not null check (length(trim(name)) between 2 and 60),
+  status text not null default 'active' check (status in ('active','closed')),
+  created_at timestamptz not null default now(),
+  unique (markaz_id, name)
+);
+
+create table public.areas (                    -- منطقة داخل القرية (اختيارية)
+  id serial primary key,
+  village_id int not null references public.villages(id) on delete cascade,
+  name text not null check (length(trim(name)) between 1 and 60),
+  sort_order smallint not null default 0,
+  unique (village_id, name)
+);
+
+-- ───────────── Lookups & settings ─────────────
 
 create table public.age_bands (
   id smallserial primary key,
@@ -83,7 +117,8 @@ create table public.profiles (
   phone text not null unique check (phone ~ '^\+201[0125][0-9]{8}$'),  -- Egyptian mobile, E.164
   gender char(1) not null check (gender in ('m','f')),
   birth_year smallint check (birth_year between 1920 and 2030),
-  area_id smallint references public.areas(id),
+  village_id int references public.villages(id),      -- null until the village is approved
+  area_id int references public.areas(id),
   status text not null default 'active' check (status in ('active','pending_claim','disabled')),
   created_by uuid references public.profiles(id),
   created_at timestamptz not null default now()
@@ -91,20 +126,48 @@ create table public.profiles (
 
 create table public.user_roles (
   profile_id uuid not null references public.profiles(id) on delete cascade,
-  role text not null check (role in ('guardian','teacher','supervisor_main','supervisor_assistant')),
+  role text not null check (role in ('guardian','teacher','admin')),   -- admin = المدير العام
   granted_by uuid references public.profiles(id),
   granted_at timestamptz not null default now(),
   primary key (profile_id, role)
 );
 
--- What an assistant supervisor may do. The main supervisor can do everything.
+-- Supervisors are per village: one or more main supervisors and assistants.
+create table public.village_supervisors (
+  village_id int not null references public.villages(id) on delete cascade,
+  profile_id uuid not null references public.profiles(id) on delete cascade,
+  role text not null check (role in ('main','assistant')),
+  granted_by uuid references public.profiles(id),
+  granted_at timestamptz not null default now(),
+  primary key (village_id, profile_id)
+);
+create index on public.village_supervisors (profile_id);
+
+-- What an assistant may do in his village. A main supervisor can do everything there.
 create table public.supervisor_permissions (
+  village_id int not null references public.villages(id) on delete cascade,
   profile_id uuid not null references public.profiles(id) on delete cascade,
   permission text not null check (permission in
     ('decide_requests','register_on_behalf','view_reports','export','transfer_students','manage_halaqas','assess_teachers')),
   granted_by uuid references public.profiles(id),
-  primary key (profile_id, permission)
+  primary key (village_id, profile_id, permission)
 );
+
+-- Anyone may ask for his village to be added; the general manager (admin) approves.
+create table public.village_requests (
+  id uuid primary key default gen_random_uuid(),
+  requested_by uuid not null references public.profiles(id),
+  governorate_id smallint not null references public.governorates(id),
+  markaz_name text not null check (length(trim(markaz_name)) between 2 and 60),
+  village_name text not null check (length(trim(village_name)) between 2 and 60),
+  status text not null default 'pending' check (status in ('pending','approved','rejected')),
+  village_id int references public.villages(id),
+  decided_by uuid references public.profiles(id),
+  decision_reason text,
+  created_at timestamptz not null default now(),
+  decided_at timestamptz
+);
+create unique index one_pending_village_request on public.village_requests (requested_by) where status = 'pending';
 
 -- ───────────── Students ─────────────
 create table public.students (
@@ -115,7 +178,8 @@ create table public.students (
   full_name text not null check (length(trim(full_name)) between 2 and 80),
   gender char(1) not null check (gender in ('m','f')),
   birth_year smallint not null check (birth_year between 1920 and 2030),
-  area_id smallint references public.areas(id),
+  village_id int not null references public.villages(id),
+  area_id int references public.areas(id),
   status text not null default 'awaiting_assessment'
     check (status in ('awaiting_assessment','assessed','requested','active','stopped')),
   mastery_level_id smallint references public.mastery_levels(id),
@@ -124,6 +188,7 @@ create table public.students (
   unique (self_profile_id)
 );
 create index on public.students (guardian_id);
+create index on public.students (village_id);
 
 -- Memorization as ayah ranges on the global index (1..6236).
 -- kind = claimed (declared by guardian/applicant) or approved (after an assessment).
@@ -165,6 +230,7 @@ create table public.teacher_applications (
   id uuid primary key default gen_random_uuid(),
   profile_id uuid not null references public.profiles(id),
   teacher_gender char(1) not null check (teacher_gender in ('m','f')),
+  village_id int not null references public.villages(id),     -- the village whose supervisor tests him
   status text not null default 'pending' check (status in ('pending','scheduled','approved','retest','rejected')),
   created_at timestamptz not null default now()
 );
@@ -193,7 +259,8 @@ create table public.halaqas (
   student_group text not null check (student_group in ('boys','girls','men','women')),
   age_band_id smallint not null references public.age_bands(id),
   level_id smallint not null references public.levels(id),
-  area_id smallint not null references public.areas(id),
+  village_id int not null references public.villages(id),   -- where the halaqa meets (teacher may live elsewhere)
+  area_id int references public.areas(id),
   days smallint[] not null default '{}',        -- 0 = Saturday … 6 = Friday
   start_time time,
   duration_min smallint check (duration_min between 15 and 300),
@@ -311,20 +378,40 @@ language sql stable security definer set search_path = public as $$
   select exists (select 1 from user_roles where profile_id = me() and role = p_role)
 $$;
 
-create or replace function public.is_main_supervisor() returns boolean
-language sql stable security definer set search_path = public as $$ select has_role('supervisor_main') $$;
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = public as $$ select has_role('admin') $$;
 
-create or replace function public.is_supervisor() returns boolean
+-- Main supervisor of this village (or the general manager).
+create or replace function public.is_village_main(p_village int) returns boolean
 language sql stable security definer set search_path = public as $$
-  select has_role('supervisor_main') or has_role('supervisor_assistant')
+  select has_role('admin') or exists (select 1 from village_supervisors
+    where village_id = p_village and profile_id = me() and role = 'main')
 $$;
 
--- Main supervisor: everything. Assistant: only the permissions granted to him.
-create or replace function public.can_sup(p_perm text) returns boolean
+-- Supervisor of any village (or the general manager).
+create or replace function public.is_supervisor() returns boolean
 language sql stable security definer set search_path = public as $$
-  select has_role('supervisor_main')
-      or (has_role('supervisor_assistant')
-          and exists (select 1 from supervisor_permissions where profile_id = me() and permission = p_perm))
+  select has_role('admin') or exists (select 1 from village_supervisors where profile_id = me())
+$$;
+
+-- Supervisor (main or assistant) of this village, whatever his permissions.
+create or replace function public.supervises(p_village int) returns boolean
+language sql stable security definer set search_path = public as $$
+  select has_role('admin') or exists (select 1 from village_supervisors where village_id = p_village and profile_id = me())
+$$;
+
+create or replace function public.markaz_of(p_village int) returns int
+language sql stable security definer set search_path = public as $$ select markaz_id from villages where id = p_village $$;
+
+-- Main supervisor: everything. Assistant: only the permissions granted to him.
+-- Admin and the village's main supervisors: everything in the village.
+-- Assistants: only the permissions granted to them in that village.
+create or replace function public.can_sup(p_village int, p_perm text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select is_village_main(p_village)
+      or exists (select 1 from village_supervisors vs
+                 join supervisor_permissions sp on sp.village_id = vs.village_id and sp.profile_id = vs.profile_id
+                 where vs.village_id = p_village and vs.profile_id = me() and vs.role = 'assistant' and sp.permission = p_perm)
 $$;
 
 -- ───────────── Student helpers ─────────────
@@ -408,6 +495,9 @@ begin
   age := student_age(s.birth_year);
   if h.status <> 'active' then e := array_append(e, 'الحلقة مغلقة'); end if;
   if s.status = 'stopped' then e := array_append(e, 'الطالب متوقف'); end if;
+  if h.village_id <> s.village_id and markaz_of(h.village_id) is distinct from markaz_of(s.village_id) then
+    e := array_append(e, 'الحلقة في مركز آخر، والمسموح حلقات قرية الطالب أو قرى نفس المركز');
+  end if;
   if student_group(s) <> h.student_group then e := array_append(e, 'الحلقة لفئة أخرى (بنين/بنات/رجال/سيدات)'); end if;
   if not teacher_allowed_for(h.teacher_id, s.id) then
     e := array_append(e, 'قاعدة المحفّظ: هذا الطالب يحتاج ' || case s.gender when 'f' then 'محفّظة' else 'محفّظاً' end);
@@ -428,15 +518,26 @@ language sql stable security definer set search_path = public as $$
                  where hs.student_id = p_student and hs.left_at is null and h.teacher_id = me())
 $$;
 
+-- Markazes where a teacher works: where he lives and where his halaqa meets.
+create or replace function public.teacher_markazes(p_teacher uuid) returns setof int
+language sql stable security definer set search_path = public as $$
+  select markaz_of(village_id) from profiles where id = p_teacher and village_id is not null
+  union select markaz_of(village_id) from halaqas where teacher_id = p_teacher
+$$;
+
 create or replace function public.can_see_student(p_student uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from students s where s.id = p_student and (
       s.guardian_id = me() or s.self_profile_id = me()
-      or is_supervisor()
+      or supervises(s.village_id)
       or is_teacher_of(s.id)
-      -- teachers can see students waiting for an in-person assessment they are allowed to give
-      or (s.status = 'awaiting_assessment' and has_role('teacher') and teacher_allowed_for(me(), s.id))))
+      -- supervisor of the village where the student's halaqa meets
+      or exists (select 1 from halaqa_students hs join halaqas h on h.id = hs.halaqa_id
+                 where hs.student_id = s.id and hs.left_at is null and supervises(h.village_id))
+      -- teachers see students waiting for an in-person assessment in their markaz, if allowed to teach them
+      or (s.status = 'awaiting_assessment' and has_role('teacher')
+          and markaz_of(s.village_id) in (select teacher_markazes(me())) and teacher_allowed_for(me(), s.id))))
 $$;
 
 -- ───────────── Range input ─────────────
@@ -460,13 +561,18 @@ returns void language sql security definer set search_path = public as $$
   insert into notifications (profile_id, type, title, body, data) values (p_to, p_type, p_title, p_body, p_data)
 $$;
 
-create or replace function public.notify_supervisors(p_perm text, p_type text, p_title text, p_body text default null, p_data jsonb default '{}')
+create or replace function public.notify_supervisors(p_village int, p_perm text, p_type text, p_title text, p_body text default null, p_data jsonb default '{}')
 returns void language sql security definer set search_path = public as $$
   insert into notifications (profile_id, type, title, body, data)
-  select distinct ur.profile_id, p_type, p_title, p_body, p_data from user_roles ur
-  where ur.role = 'supervisor_main'
-     or (ur.role = 'supervisor_assistant' and exists
-         (select 1 from supervisor_permissions sp where sp.profile_id = ur.profile_id and sp.permission = p_perm))
+  select distinct vs.profile_id, p_type, p_title, p_body, p_data from village_supervisors vs
+  where vs.village_id = p_village and (vs.role = 'main' or exists
+        (select 1 from supervisor_permissions sp where sp.village_id = vs.village_id and sp.profile_id = vs.profile_id and sp.permission = p_perm))
+$$;
+
+create or replace function public.notify_admins(p_type text, p_title text, p_body text default null, p_data jsonb default '{}')
+returns void language sql security definer set search_path = public as $$
+  insert into notifications (profile_id, type, title, body, data)
+  select profile_id, p_type, p_title, p_body, p_data from user_roles where role = 'admin'
 $$;
 
 create or replace function public.audit_row() returns trigger
@@ -486,6 +592,9 @@ create trigger audit after insert or update on public.halaqa_requests for each r
 create trigger audit after insert or update on public.teacher_assessments for each row execute function audit_row();
 create trigger audit after insert or update or delete on public.user_roles for each row execute function audit_row();
 create trigger audit after insert or update or delete on public.supervisor_permissions for each row execute function audit_row();
+create trigger audit after insert or update or delete on public.village_supervisors for each row execute function audit_row();
+create trigger audit after insert or update on public.village_requests for each row execute function audit_row();
+create trigger audit after insert or update on public.villages for each row execute function audit_row();
 create trigger audit after update on public.settings for each row execute function audit_row();
 create trigger audit after insert or update on public.halaqas for each row execute function audit_row();
 create trigger audit after update of status, mastery_level_id on public.students for each row execute function audit_row();
@@ -533,7 +642,11 @@ create or replace function public.enforce_approval() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
   if new.kind <> 'approved' or new.student_id is null then return new; end if;
-  if exists (select 1 from user_roles where profile_id = new.approved_by and role = 'supervisor_main') then return new; end if;
+  if exists (select 1 from user_roles where profile_id = new.approved_by and role = 'admin')
+     or exists (select 1 from village_supervisors vs join students st on st.village_id = vs.village_id
+                where st.id = new.student_id and vs.profile_id = new.approved_by and vs.role = 'main') then
+    return new;
+  end if;
   if not exists (select 1 from user_roles where profile_id = new.approved_by and role = 'teacher') then
     raise exception 'الاعتماد للمحفّظين المعتمدين والمشرف الرئيسي فقط' using errcode = 'P0001';
   end if;
@@ -573,34 +686,148 @@ begin
   return pid;
 end $$;
 
-create or replace function public.create_my_profile(p_full_name text, p_gender char, p_area_id smallint, p_birth_year smallint default null)
+-- p_village may be null when the user's village is not in the list yet (he then calls request_village).
+create or replace function public.create_my_profile(p_full_name text, p_gender char, p_village int, p_area int default null, p_birth_year smallint default null)
 returns uuid language plpgsql security definer set search_path = public as $$
 declare ph text; pid uuid;
 begin
   pid := link_my_profile();
   if pid is not null then return pid; end if;
+  if p_village is not null and not exists (select 1 from villages where id = p_village and status = 'active') then
+    raise exception 'القرية غير متاحة';
+  end if;
+  if p_area is not null and not exists (select 1 from areas where id = p_area and village_id = p_village) then
+    raise exception 'المنطقة ليست في هذه القرية';
+  end if;
   select '+' || ltrim(phone, '+') into ph from auth.users where id = auth.uid();
-  insert into profiles (auth_user_id, full_name, phone, gender, area_id, birth_year)
-  values (auth.uid(), trim(p_full_name), ph, p_gender, p_area_id, p_birth_year) returning id into pid;
+  insert into profiles (auth_user_id, full_name, phone, gender, village_id, area_id, birth_year)
+  values (auth.uid(), trim(p_full_name), ph, p_gender, p_village, p_area, p_birth_year) returning id into pid;
   insert into user_roles (profile_id, role) values (pid, 'guardian');
   return pid;
 end $$;
 
+create or replace function public.set_my_place(p_village int, p_area int default null) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not exists (select 1 from villages where id = p_village and status = 'active') then raise exception 'القرية غير متاحة'; end if;
+  if p_area is not null and not exists (select 1 from areas where id = p_area and village_id = p_village) then
+    raise exception 'المنطقة ليست في هذه القرية';
+  end if;
+  update profiles set village_id = p_village, area_id = p_area where id = me();
+end $$;
+
+-- ── Villages ──
+create or replace function public.request_village(p_governorate smallint, p_markaz text, p_village text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare rid uuid; nm text;
+begin
+  if me() is null then raise exception 'سجّل الدخول أولاً'; end if;
+  if exists (select 1 from village_requests where requested_by = me() and status = 'pending') then
+    raise exception 'لديك طلب قيد المراجعة بالفعل';
+  end if;
+  if exists (select 1 from villages v join markazes m on m.id = v.markaz_id
+             where m.governorate_id = p_governorate and m.name = trim(p_markaz) and v.name = trim(p_village)) then
+    raise exception 'القرية موجودة بالفعل، اخترها من القائمة';
+  end if;
+  insert into village_requests (requested_by, governorate_id, markaz_name, village_name)
+  values (me(), p_governorate, trim(p_markaz), trim(p_village)) returning id into rid;
+  select full_name into nm from profiles where id = me();
+  perform notify_admins('village_request', 'طلب إضافة قرية: ' || trim(p_village), nm || ' • ' || trim(p_markaz), jsonb_build_object('request_id', rid));
+  return rid;
+end $$;
+
+-- Approve: create (or reuse) the markaz and the village, make the requester its main supervisor.
+create or replace function public.decide_village_request(p_request uuid, p_approve boolean, p_reason text default null) returns int
+language plpgsql security definer set search_path = public as $$
+declare q village_requests; mid int; vid int;
+begin
+  if not is_admin() then raise exception 'للمدير العام فقط'; end if;
+  select * into q from village_requests where id = p_request for update;
+  if q.status <> 'pending' then raise exception 'تم البت في هذا الطلب'; end if;
+  if not p_approve then
+    update village_requests set status = 'rejected', decided_by = me(), decided_at = now(), decision_reason = p_reason where id = q.id;
+    perform notify(q.requested_by, 'village_rejected', 'لم تتم الموافقة على إضافة ' || q.village_name, p_reason);
+    return null;
+  end if;
+  insert into markazes (governorate_id, name) values (q.governorate_id, q.markaz_name)
+  on conflict (governorate_id, name) do update set name = excluded.name returning id into mid;
+  insert into villages (markaz_id, name) values (mid, q.village_name)
+  on conflict (markaz_id, name) do update set status = 'active' returning id into vid;
+  insert into village_supervisors (village_id, profile_id, role, granted_by) values (vid, q.requested_by, 'main', me())
+  on conflict (village_id, profile_id) do update set role = 'main';
+  update profiles set village_id = coalesce(village_id, vid) where id = q.requested_by;
+  update village_requests set status = 'approved', village_id = vid, decided_by = me(), decided_at = now() where id = q.id;
+  perform notify(q.requested_by, 'village_approved', 'تمت إضافة قرية ' || q.village_name,
+                 'أنت الآن مشرفها الرئيسي. أضف مناطق القرية وابدأ باعتماد المحفّظين.');
+  return vid;
+end $$;
+
+-- Admin adds a village directly (no request).
+create or replace function public.add_village(p_governorate smallint, p_markaz text, p_village text) returns int
+language plpgsql security definer set search_path = public as $$
+declare mid int; vid int;
+begin
+  if not is_admin() then raise exception 'للمدير العام فقط'; end if;
+  insert into markazes (governorate_id, name) values (p_governorate, trim(p_markaz))
+  on conflict (governorate_id, name) do update set name = excluded.name returning id into mid;
+  insert into villages (markaz_id, name) values (mid, trim(p_village))
+  on conflict (markaz_id, name) do update set status = 'active' returning id into vid;
+  return vid;
+end $$;
+
+create or replace function public.add_area(p_village int, p_name text) returns int
+language plpgsql security definer set search_path = public as $$
+declare aid int;
+begin
+  if not is_village_main(p_village) then raise exception 'للمشرف الرئيسي للقرية فقط'; end if;
+  insert into areas (village_id, name, sort_order)
+  values (p_village, trim(p_name), coalesce((select max(sort_order) + 1 from areas where village_id = p_village), 1))
+  returning id into aid;
+  return aid;
+end $$;
+
+-- Main supervisor (or admin) sets someone as main/assistant supervisor of the village, by phone number.
+create or replace function public.set_village_supervisor(p_village int, p_phone text, p_role text, p_permissions text[] default '{}')
+returns void language plpgsql security definer set search_path = public as $$
+declare pid uuid; ph text;
+begin
+  if not is_village_main(p_village) then raise exception 'للمشرف الرئيسي للقرية فقط'; end if;
+  if p_role not in ('main','assistant','none') then raise exception 'دور غير صحيح'; end if;
+  ph := '+20' || right(regexp_replace(p_phone, '\D', '', 'g'), 10);
+  select id into pid from profiles where phone = ph;
+  if pid is null then raise exception 'لا يوجد حساب بهذا الرقم. يجب أن يسجّل صاحبه في التطبيق أولاً'; end if;
+  delete from supervisor_permissions where village_id = p_village and profile_id = pid;
+  if p_role = 'none' then
+    delete from village_supervisors where village_id = p_village and profile_id = pid;
+    return;
+  end if;
+  insert into village_supervisors (village_id, profile_id, role, granted_by) values (p_village, pid, p_role, me())
+  on conflict (village_id, profile_id) do update set role = excluded.role, granted_by = me(), granted_at = now();
+  if p_role = 'assistant' then
+    insert into supervisor_permissions (village_id, profile_id, permission, granted_by)
+    select p_village, pid, unnest(p_permissions), me();
+  end if;
+  perform notify(pid, 'supervisor_role', 'أصبحت ' || case p_role when 'main' then 'مشرفاً رئيسياً' else 'مشرفاً مساعداً' end
+                 || ' لقرية ' || (select name from villages where id = p_village));
+end $$;
+
 -- Guardian adds a child, or himself as an adult student (p_self = true).
+-- Guardian adds a child, or himself as an adult student (p_self = true). The student belongs to the guardian's village.
 create or replace function public.add_student(p_full_name text, p_gender char, p_birth_year smallint, p_claimed jsonb, p_self boolean default false)
 returns uuid language plpgsql security definer set search_path = public as $$
 declare g profiles; sid uuid;
 begin
   select * into g from profiles where id = me();
   if g.id is null then raise exception 'سجّل الدخول أولاً'; end if;
+  if g.village_id is null then raise exception 'اختر قريتك أولاً من حسابك'; end if;
   if p_self then
     if g.birth_year is null then raise exception 'أضف سنة ميلادك في حسابك أولاً'; end if;
-    insert into students (student_type, guardian_id, self_profile_id, full_name, gender, birth_year, area_id, created_by)
-    values ('adult', g.id, g.id, g.full_name, g.gender, g.birth_year, g.area_id, g.id) returning id into sid;
+    insert into students (student_type, guardian_id, self_profile_id, full_name, gender, birth_year, village_id, area_id, created_by)
+    values ('adult', g.id, g.id, g.full_name, g.gender, g.birth_year, g.village_id, g.area_id, g.id) returning id into sid;
   else
-    insert into students (student_type, guardian_id, full_name, gender, birth_year, area_id, created_by)
+    insert into students (student_type, guardian_id, full_name, gender, birth_year, village_id, area_id, created_by)
     values (case when student_age(p_birth_year) >= 18 then 'adult' else 'child' end,
-            g.id, trim(p_full_name), p_gender, p_birth_year, g.area_id, g.id) returning id into sid;
+            g.id, trim(p_full_name), p_gender, p_birth_year, g.village_id, g.area_id, g.id) returning id into sid;
   end if;
   insert into memorization_ranges (student_id, kind, from_index, to_index)
   select sid, 'claimed', f, t from parse_ranges(p_claimed);
@@ -623,15 +850,16 @@ end $$;
 -- ── Teacher applications ──
 create or replace function public.apply_as_teacher(p_gender char, p_claimed jsonb) returns uuid
 language plpgsql security definer set search_path = public as $$
-declare aid uuid; nm text;
+declare aid uuid; p profiles;
 begin
-  if me() is null then raise exception 'سجّل الدخول أولاً'; end if;
+  select * into p from profiles where id = me();
+  if p.id is null then raise exception 'سجّل الدخول أولاً'; end if;
+  if p.village_id is null then raise exception 'اختر قريتك أولاً من حسابك'; end if;
   if has_role('teacher') then raise exception 'أنت محفّظ معتمد بالفعل'; end if;
-  insert into teacher_applications (profile_id, teacher_gender) values (me(), p_gender) returning id into aid;
+  insert into teacher_applications (profile_id, teacher_gender, village_id) values (p.id, p_gender, p.village_id) returning id into aid;
   insert into memorization_ranges (application_id, kind, from_index, to_index)
   select aid, 'claimed', f, t from parse_ranges(p_claimed);
-  select full_name into nm from profiles where id = me();
-  perform notify_supervisors('assess_teachers', 'teacher_application', 'طلب تحفيظ جديد', nm, jsonb_build_object('application_id', aid));
+  perform notify_supervisors(p.village_id, 'assess_teachers', 'teacher_application', 'طلب تحفيظ جديد', p.full_name, jsonb_build_object('application_id', aid));
   return aid;
 end $$;
 
@@ -639,8 +867,8 @@ create or replace function public.schedule_teacher_test(p_application uuid, p_at
 language plpgsql security definer set search_path = public as $$
 declare a teacher_applications;
 begin
-  if not can_sup('assess_teachers') then raise exception 'غير مسموح'; end if;
   select * into a from teacher_applications where id = p_application for update;
+  if not can_sup(a.village_id, 'assess_teachers') then raise exception 'غير مسموح'; end if;
   if a.status not in ('pending','scheduled','retest') then raise exception 'الطلب مغلق'; end if;
   insert into teacher_assessments (application_id, supervisor_id, scheduled_at) values (a.id, me(), p_at);
   update teacher_applications set status = 'scheduled' where id = a.id;
@@ -653,9 +881,9 @@ create or replace function public.record_teacher_result(p_application uuid, p_re
 returns void language plpgsql security definer set search_path = public as $$
 declare a teacher_applications;
 begin
-  if not can_sup('assess_teachers') then raise exception 'غير مسموح'; end if;
   if p_result not in ('approved','retest','rejected') then raise exception 'نتيجة غير صحيحة'; end if;
   select * into a from teacher_applications where id = p_application for update;
+  if not can_sup(a.village_id, 'assess_teachers') then raise exception 'غير مسموح'; end if;
   if a.status not in ('pending','scheduled','retest') then raise exception 'الطلب مغلق'; end if;
   update teacher_assessments set result = p_result, notes = p_notes, assessed_at = now()
   where id = (select id from teacher_assessments where application_id = a.id order by created_at desc limit 1);
@@ -680,20 +908,23 @@ end $$;
 
 -- ── Halaqas ──
 create or replace function public.create_halaqa(p_teacher uuid, p_name text, p_group text, p_age_band smallint,
-  p_level smallint, p_area smallint, p_capacity smallint default 10) returns uuid
+  p_level smallint, p_village int, p_area int default null, p_capacity smallint default 10) returns uuid
 language plpgsql security definer set search_path = public as $$
 declare hid uuid; tg char;
 begin
-  if not can_sup('manage_halaqas') then raise exception 'غير مسموح'; end if;
+  if not can_sup(p_village, 'manage_halaqas') then raise exception 'غير مسموح'; end if;
   if not exists (select 1 from user_roles where profile_id = p_teacher and role = 'teacher') then
     raise exception 'المحفّظ غير معتمد';
+  end if;
+  if p_area is not null and not exists (select 1 from areas where id = p_area and village_id = p_village) then
+    raise exception 'المنطقة ليست في هذه القرية';
   end if;
   select gender into tg from profiles where id = p_teacher;
   if (p_group = 'women' and tg <> 'f') or (p_group = 'men' and tg <> 'm') then
     raise exception 'حلقات السيدات لمحفّظات وحلقات الرجال لمحفّظين';
   end if;
-  insert into halaqas (teacher_id, name, student_group, age_band_id, level_id, area_id, capacity, created_by)
-  values (p_teacher, p_name, p_group, p_age_band, p_level, p_area, coalesce(p_capacity, 10), me()) returning id into hid;
+  insert into halaqas (teacher_id, name, student_group, age_band_id, level_id, village_id, area_id, capacity, created_by)
+  values (p_teacher, p_name, p_group, p_age_band, p_level, p_village, p_area, coalesce(p_capacity, 10), me()) returning id into hid;
   perform notify(p_teacher, 'halaqa_created', 'أُنشئت حلقتك: ' || p_name, 'حدّد موعدها ومكانها من التطبيق');
   return hid;
 end $$;
@@ -721,8 +952,9 @@ declare s students;
 begin
   select * into s from students where id = p_student;
   if s.id is null then raise exception 'الطالب غير موجود'; end if;
-  if not (is_main_supervisor() or (has_role('teacher') and (is_teacher_of(s.id)
-          or (s.status in ('awaiting_assessment','assessed') and teacher_allowed_for(me(), s.id))))) then
+  if not (is_village_main(s.village_id) or (has_role('teacher') and (is_teacher_of(s.id)
+          or (s.status in ('awaiting_assessment','assessed') and teacher_allowed_for(me(), s.id)
+              and markaz_of(s.village_id) in (select teacher_markazes(me())))))) then
     raise exception 'غير مسموح لك بتقييم هذا الطالب';
   end if;
   update memorization_ranges set superseded_at = now()
@@ -754,7 +986,8 @@ begin
   errs := eligibility_errors(s.id, p_halaqa);
   if array_length(errs, 1) > 0 then raise exception '%', array_to_string(errs, '، ') using errcode = 'P0001'; end if;
   insert into halaqa_requests (student_id, halaqa_id, requested_by) values (s.id, p_halaqa, me()) returning id into rid;
-  perform notify_supervisors('decide_requests', 'halaqa_request', 'طلب انضمام جديد', s.full_name, jsonb_build_object('request_id', rid));
+  perform notify_supervisors((select village_id from halaqas where id = p_halaqa), 'decide_requests', 'halaqa_request',
+                             'طلب انضمام جديد', s.full_name, jsonb_build_object('request_id', rid));
   return rid;
 end $$;
 
@@ -772,11 +1005,11 @@ create or replace function public.decide_request(p_request uuid, p_approve boole
 returns void language plpgsql security definer set search_path = public as $$
 declare q halaqa_requests; s students; h halaqas;
 begin
-  if not can_sup('decide_requests') then raise exception 'غير مسموح'; end if;
   select * into q from halaqa_requests where id = p_request for update;
   if q.status <> 'pending' then raise exception 'تم البت في هذا الطلب'; end if;
   select * into s from students where id = q.student_id;
   select * into h from halaqas where id = q.halaqa_id;
+  if not can_sup(h.village_id, 'decide_requests') then raise exception 'غير مسموح'; end if;
   if p_approve then
     insert into halaqa_students (halaqa_id, student_id, added_by) values (h.id, s.id, me());  -- may raise (full, rules)
     update halaqa_requests set status = 'approved', decided_by = me(), decided_at = now() where id = q.id;
@@ -790,13 +1023,20 @@ begin
   end if;
 end $$;
 
+-- Transfer: allowed to a supervisor of the target village who also supervises the student's current halaqa village
+-- (or the student's own village); the target must pass every rule (markaz, group, teacher, age, level, seats).
 create or replace function public.transfer_student(p_student uuid, p_to uuid, p_reason text default null)
 returns void language plpgsql security definer set search_path = public as $$
-declare s students; h halaqas;
+declare s students; h halaqas; cur int;
 begin
-  if not can_sup('transfer_students') then raise exception 'النقل للمشرف فقط'; end if;
   select * into s from students where id = p_student;
   select * into h from halaqas where id = p_to;
+  select hh.village_id into cur from halaqa_students hs join halaqas hh on hh.id = hs.halaqa_id
+  where hs.student_id = s.id and hs.left_at is null;
+  if not (can_sup(h.village_id, 'transfer_students')
+          and (can_sup(coalesce(cur, s.village_id), 'transfer_students') or can_sup(s.village_id, 'transfer_students'))) then
+    raise exception 'النقل للمشرف فقط';
+  end if;
   update halaqa_students set left_at = now(), leave_reason = 'transfer'
   where student_id = s.id and left_at is null;
   insert into halaqa_students (halaqa_id, student_id, added_by) values (h.id, s.id, me());   -- enforce_join checks
@@ -807,7 +1047,7 @@ end $$;
 create or replace function public.stop_student(p_student uuid, p_reason text default null) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  if not is_main_supervisor() then raise exception 'غير مسموح'; end if;
+  if not is_village_main((select village_id from students where id = p_student)) then raise exception 'غير مسموح'; end if;
   update halaqa_students set left_at = now(), leave_reason = 'stopped' where student_id = p_student and left_at is null;
   update students set status = 'stopped' where id = p_student;
 end $$;
@@ -839,20 +1079,28 @@ end $$;
 
 -- ── Registration on behalf of a guardian without a smartphone ──
 -- p_children: [{"name": "...", "gender": "m", "birth_year": 2016, "claimed": [{"f":1,"t":7}]}]
-create or replace function public.register_on_behalf(p_full_name text, p_phone text, p_gender char, p_area smallint, p_children jsonb)
+-- p_children: [{"name": "...", "gender": "m", "birth_year": 2016, "claimed": [{"f":1,"t":7}]}]
+create or replace function public.register_on_behalf(p_full_name text, p_phone text, p_gender char, p_village int, p_area int, p_children jsonb)
 returns uuid language plpgsql security definer set search_path = public as $$
 declare pid uuid; c jsonb; sid uuid; ph text;
 begin
-  if not (has_role('teacher') or can_sup('register_on_behalf')) then raise exception 'غير مسموح'; end if;
+  if not (can_sup(p_village, 'register_on_behalf')
+          or (has_role('teacher') and markaz_of(p_village) in (select teacher_markazes(me())))) then
+    raise exception 'غير مسموح';
+  end if;
+  if p_area is not null and not exists (select 1 from areas where id = p_area and village_id = p_village) then
+    raise exception 'المنطقة ليست في هذه القرية';
+  end if;
   ph := '+20' || right(regexp_replace(p_phone, '\D', '', 'g'), 10);
+  if ph !~ '^\+201[0125][0-9]{8}$' then raise exception 'رقم موبايل غير صحيح'; end if;
   if exists (select 1 from profiles where phone = ph) then raise exception 'هذا الرقم مسجل بالفعل'; end if;
-  insert into profiles (full_name, phone, gender, area_id, status, created_by)
-  values (trim(p_full_name), ph, p_gender, p_area, 'pending_claim', me()) returning id into pid;
+  insert into profiles (full_name, phone, gender, village_id, area_id, status, created_by)
+  values (trim(p_full_name), ph, p_gender, p_village, p_area, 'pending_claim', me()) returning id into pid;
   insert into user_roles (profile_id, role, granted_by) values (pid, 'guardian', me());
   for c in select * from jsonb_array_elements(coalesce(p_children, '[]')) loop
-    insert into students (student_type, guardian_id, full_name, gender, birth_year, area_id, created_by)
+    insert into students (student_type, guardian_id, full_name, gender, birth_year, village_id, area_id, created_by)
     values (case when student_age((c->>'birth_year')::smallint) >= 18 then 'adult' else 'child' end,
-            pid, trim(c->>'name'), (c->>'gender')::char, (c->>'birth_year')::smallint, p_area, me())
+            pid, trim(c->>'name'), (c->>'gender')::char, (c->>'birth_year')::smallint, p_village, p_area, me())
     returning id into sid;
     insert into memorization_ranges (student_id, kind, from_index, to_index)
     select sid, 'claimed', f, t from parse_ranges(coalesce(c->'claimed', '[{"f":1,"t":7}]'));
@@ -864,18 +1112,10 @@ end $$;
 create or replace function public.update_settings(p_female_min_age smallint, p_male_min_age smallint) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  if not is_main_supervisor() then raise exception 'للمشرف الرئيسي فقط'; end if;
+  if not is_admin() then raise exception 'للمدير العام فقط'; end if;
   update settings set female_teacher_min_age = p_female_min_age, male_teacher_min_age = p_male_min_age, updated_at = now();
 end $$;
 
-create or replace function public.set_assistant(p_profile uuid, p_permissions text[]) returns void
-language plpgsql security definer set search_path = public as $$
-begin
-  if not is_main_supervisor() then raise exception 'للمشرف الرئيسي فقط'; end if;
-  insert into user_roles (profile_id, role, granted_by) values (p_profile, 'supervisor_assistant', me()) on conflict do nothing;
-  delete from supervisor_permissions where profile_id = p_profile;
-  insert into supervisor_permissions (profile_id, permission, granted_by) select p_profile, unnest(p_permissions), me();
-end $$;
 
 create or replace function public.mark_notifications_read() returns void
 language sql security definer set search_path = public as $$
@@ -890,16 +1130,23 @@ $$;
 
 -- ═════════════ Read helpers ═════════════
 -- Halaqas a student can request now (all rules pass), nearest area first.
+-- Halaqas a student can request now (all rules pass): own village first, then same area, then the rest of the markaz.
 create or replace function public.eligible_halaqas(p_student uuid)
-returns table (halaqa_id uuid, name text, teacher_name text, area text, same_area boolean,
+returns table (halaqa_id uuid, name text, teacher_name text, village text, area text, same_village boolean, same_area boolean,
                seats_taken int, capacity smallint, days smallint[], start_time time, duration_min smallint, location_text text)
 language sql stable security definer set search_path = public as $$
-  select h.id, h.name, t.full_name, a.name, a.id = s.area_id,
+  select h.id, h.name, t.full_name, v.name, a.name, h.village_id = s.village_id,
+         h.area_id is not null and h.area_id = s.area_id,
          (select count(*)::int from halaqa_students hs where hs.halaqa_id = h.id and hs.left_at is null),
          h.capacity, h.days, h.start_time, h.duration_min, h.location_text
-  from students s cross join halaqas h join profiles t on t.id = h.teacher_id join areas a on a.id = h.area_id
-  where s.id = p_student and can_see_student(s.id) and coalesce(array_length(eligibility_errors(s.id, h.id), 1), 0) = 0
-  order by (a.id = s.area_id) desc, h.name
+  from students s cross join halaqas h
+  join profiles t on t.id = h.teacher_id
+  join villages v on v.id = h.village_id
+  left join areas a on a.id = h.area_id
+  where s.id = p_student and can_see_student(s.id)
+    and markaz_of(h.village_id) = markaz_of(s.village_id)
+    and coalesce(array_length(eligibility_errors(s.id, h.id), 1), 0) = 0
+  order by (h.village_id = s.village_id) desc, (h.area_id is not distinct from s.area_id) desc, h.name
 $$;
 
 create or replace function public.monthly_report(p_student uuid, p_month date)
@@ -916,32 +1163,47 @@ language sql stable security definer set search_path = public as $$
     and date_trunc('month', r.week_start) = date_trunc('month', p_month)
 $$;
 
-create or replace function public.supervisor_dashboard() returns jsonb
+create or replace function public.supervisor_dashboard(p_village int) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare wk date := current_date - ((extract(dow from current_date)::int + 1) % 7);  -- this Saturday
 begin
-  if not is_supervisor() then raise exception 'غير مسموح'; end if;
+  if not supervises(p_village) then raise exception 'غير مسموح'; end if;
   return jsonb_build_object(
-    'students', (select count(*) from students),
-    'active_students', (select count(*) from students where status = 'active'),
-    'awaiting_assessment', (select count(*) from students where status = 'awaiting_assessment'),
-    'teachers', (select count(*) from user_roles where role = 'teacher'),
-    'pending_applications', (select count(*) from teacher_applications where status in ('pending','scheduled','retest')),
-    'halaqas', (select count(*) from halaqas where status = 'active'),
-    'full_halaqas', (select count(*) from halaqas h where status = 'active' and
+    'students', (select count(*) from students where village_id = p_village),
+    'active_students', (select count(*) from students where village_id = p_village and status = 'active'),
+    'awaiting_assessment', (select count(*) from students where village_id = p_village and status = 'awaiting_assessment'),
+    'teachers', (select count(distinct h.teacher_id) from halaqas h where h.village_id = p_village),
+    'pending_applications', (select count(*) from teacher_applications where village_id = p_village and status in ('pending','scheduled','retest')),
+    'halaqas', (select count(*) from halaqas where village_id = p_village and status = 'active'),
+    'full_halaqas', (select count(*) from halaqas h where village_id = p_village and status = 'active' and
                      (select count(*) from halaqa_students hs where hs.halaqa_id = h.id and hs.left_at is null) >= h.capacity),
-    'pending_requests', (select count(*) from halaqa_requests where status = 'pending'),
-    'approved_juz_total', (select coalesce(sum(approved_juz(id)), 0) from students),
-    'attendance_pct', (select round(100.0 * sum(attendance_count) / nullif(sum(sessions_count), 0)) from weekly_reports
-                       where week_start >= current_date - 28),
+    'pending_requests', (select count(*) from halaqa_requests q join halaqas h on h.id = q.halaqa_id
+                         where h.village_id = p_village and q.status = 'pending'),
+    'approved_juz_total', (select coalesce(sum(approved_juz(id)), 0) from students where village_id = p_village),
+    'attendance_pct', (select round(100.0 * sum(r.attendance_count) / nullif(sum(r.sessions_count), 0))
+                       from weekly_reports r join halaqas h on h.id = r.halaqa_id
+                       where h.village_id = p_village and r.week_start >= current_date - 28),
     'week_start', wk,
     'missing_reports', (select coalesce(jsonb_agg(x), '[]') from (
         select t.full_name as teacher, h.name as halaqa, count(*) as students
         from halaqa_students hs join halaqas h on h.id = hs.halaqa_id join profiles t on t.id = h.teacher_id
-        where hs.left_at is null and not exists (select 1 from weekly_reports r where r.student_id = hs.student_id and r.week_start = wk)
+        where h.village_id = p_village and hs.left_at is null
+          and not exists (select 1 from weekly_reports r where r.student_id = hs.student_id and r.week_start = wk)
         group by t.full_name, h.name) x)
   );
 end $$;
+
+-- Villages the caller supervises (all active villages for the general manager).
+create or replace function public.my_villages()
+returns table (village_id int, village text, markaz text, governorate text, role text)
+language sql stable security definer set search_path = public as $$
+  select v.id, v.name, m.name, g.name,
+         case when has_role('admin') then 'admin' else vs.role end
+  from villages v join markazes m on m.id = v.markaz_id join governorates g on g.id = m.governorate_id
+  left join village_supervisors vs on vs.village_id = v.id and vs.profile_id = me()
+  where v.status = 'active' and (has_role('admin') or vs.profile_id is not null)
+  order by g.id, m.name, v.name
+$$;
 
 -- Teachers' public card (no phone numbers), readable by every signed-in user.
 create view public.teacher_directory as
@@ -964,7 +1226,11 @@ end $$;
 revoke all on all sequences in schema public from anon, authenticated;
 
 -- Reference data: readable by anyone signed in (Quran tables also before sign-in)
-create policy read_all on public.areas for select to authenticated using (true);
+grant select on public.governorates, public.markazes, public.villages, public.areas to anon;
+create policy read_all on public.governorates for select to anon, authenticated using (true);
+create policy read_all on public.markazes for select to anon, authenticated using (true);
+create policy read_all on public.villages for select to anon, authenticated using (true);
+create policy read_all on public.areas for select to anon, authenticated using (true);
 create policy read_all on public.age_bands for select to authenticated using (true);
 create policy read_all on public.levels for select to authenticated using (true);
 create policy read_all on public.mastery_levels for select to authenticated using (true);
@@ -976,12 +1242,19 @@ create policy read_all on public.juz for select to anon, authenticated using (tr
 
 -- People
 create policy own_or_supervisor on public.profiles for select to authenticated
-  using (id = me() or is_supervisor()
+  using (id = me() or has_role('admin') or supervises(village_id)
+         or exists (select 1 from village_supervisors vs where vs.profile_id = profiles.id and supervises(vs.village_id))
+         or exists (select 1 from village_requests q where q.requested_by = profiles.id and has_role('admin'))
+         or exists (select 1 from halaqas h where h.teacher_id = profiles.id and supervises(h.village_id))
          or exists (select 1 from students s where s.guardian_id = profiles.id and is_teacher_of(s.id)));
 create policy own_or_supervisor on public.user_roles for select to authenticated
   using (profile_id = me() or is_supervisor());
+create policy own_or_village on public.village_supervisors for select to authenticated
+  using (profile_id = me() or supervises(village_id));
 create policy own_or_main on public.supervisor_permissions for select to authenticated
-  using (profile_id = me() or is_main_supervisor());
+  using (profile_id = me() or is_village_main(village_id));
+create policy own_or_admin on public.village_requests for select to authenticated
+  using (requested_by = me() or has_role('admin'));
 
 -- Students and everything about them follow can_see_student()
 create policy visible on public.students for select to authenticated using (can_see_student(id));
@@ -994,51 +1267,58 @@ create policy visible on public.halaqa_students for select to authenticated
 create policy visible on public.memorization_ranges for select to authenticated
   using ((student_id is not null and can_see_student(student_id))
          or (teacher_id is not null and (teacher_id = me() or is_supervisor()))
-         or (application_id is not null and (is_supervisor()
-             or exists (select 1 from teacher_applications a where a.id = application_id and a.profile_id = me()))));
-create policy supervisor_only on public.weekly_report_revisions for select to authenticated using (is_supervisor());
+         or (application_id is not null and exists (select 1 from teacher_applications a
+             where a.id = application_id and (a.profile_id = me() or supervises(a.village_id)))));
+create policy supervisor_only on public.weekly_report_revisions for select to authenticated
+  using (exists (select 1 from weekly_reports r join halaqas h on h.id = r.halaqa_id
+                 where r.id = report_id and supervises(h.village_id)));
 
 -- Teachers
 create policy own_or_supervisor on public.teacher_applications for select to authenticated
-  using (profile_id = me() or is_supervisor());
+  using (profile_id = me() or supervises(village_id));
 create policy own_or_supervisor on public.teacher_assessments for select to authenticated
-  using (is_supervisor() or exists (select 1 from teacher_applications a where a.id = application_id and a.profile_id = me()));
+  using (exists (select 1 from teacher_applications a where a.id = application_id and (a.profile_id = me() or supervises(a.village_id))));
 create policy read_all on public.halaqas for select to authenticated using (true);
 grant select on public.teacher_directory to authenticated;
 
 -- Personal
 create policy own on public.notifications for select to authenticated using (profile_id = me());
 create policy own on public.device_tokens for select to authenticated using (profile_id = me());
-create policy main_only on public.audit_logs for select to authenticated using (is_main_supervisor());
+create policy admin_only on public.audit_logs for select to authenticated using (has_role('admin'));
 
 -- Functions: only the app-facing ones are callable by signed-in users.
 revoke execute on all functions in schema public from anon, public;
 grant execute on function
-  public.me(), public.has_role(text), public.is_supervisor(), public.is_main_supervisor(), public.can_sup(text),
+  public.me(), public.has_role(text), public.is_admin(), public.is_supervisor(), public.supervises(int),
+  public.is_village_main(int), public.can_sup(int, text), public.markaz_of(int),
   public.approved_juz(uuid), public.claimed_juz(uuid), public.student_level_id(uuid), public.student_age(smallint),
   public.eligibility_errors(uuid, uuid), public.can_see_student(uuid), public.is_teacher_of(uuid),
   public.teacher_allowed_for(uuid, uuid), public.teacher_covers(uuid, int, int),
-  public.link_my_profile(), public.create_my_profile(text, char, smallint, smallint),
+  public.link_my_profile(), public.create_my_profile(text, char, int, int, smallint), public.set_my_place(int, int),
+  public.request_village(smallint, text, text), public.decide_village_request(uuid, boolean, text),
+  public.add_village(smallint, text, text), public.add_area(int, text),
+  public.set_village_supervisor(int, text, text, text[]), public.my_villages(),
   public.add_student(text, char, smallint, jsonb, boolean), public.update_claimed(uuid, jsonb),
   public.apply_as_teacher(char, jsonb), public.schedule_teacher_test(uuid, timestamptz),
   public.record_teacher_result(uuid, text, jsonb, text),
-  public.create_halaqa(uuid, text, text, smallint, smallint, smallint, smallint),
+  public.create_halaqa(uuid, text, text, smallint, smallint, int, int, smallint),
   public.update_my_halaqa_schedule(smallint[], time, smallint, text),
   public.record_assessment(uuid, jsonb, smallint, text, date, smallint, smallint),
   public.request_halaqa(uuid, uuid), public.cancel_request(uuid), public.decide_request(uuid, boolean, text),
   public.transfer_student(uuid, uuid, text), public.stop_student(uuid, text),
   public.submit_weekly_report(uuid, date, smallint, smallint, smallint, smallint, smallint, smallint, smallint, text, text),
-  public.register_on_behalf(text, text, char, smallint, jsonb),
-  public.update_settings(smallint, smallint), public.set_assistant(uuid, text[]),
+  public.register_on_behalf(text, text, char, int, int, jsonb),
+  public.update_settings(smallint, smallint),
   public.mark_notifications_read(), public.register_device(text, text),
-  public.eligible_halaqas(uuid), public.monthly_report(uuid, date), public.supervisor_dashboard()
+  public.eligible_halaqas(uuid), public.monthly_report(uuid, date), public.supervisor_dashboard(int)
 to authenticated;
 grant execute on all functions in schema public to service_role;
 
 -- ═══════ 20261201000400_seed_reference.sql ═══════
 -- القرآن يحفظ قريتنا — reference data and default settings (v0.2 §18 defaults, editable)
 
-insert into public.areas (name, sort_order) values ('الشرقية',1),('الغربية',2),('البحرية',3),('القبلية',4),('وسط البلد',5);
+-- 27 Egyptian governorates. Markazes, villages and areas are added from the app (village requests).
+insert into public.governorates (name) values ('القاهرة'),('الجيزة'),('الإسكندرية'),('القليوبية'),('الشرقية'),('الدقهلية'),('الغربية'),('المنوفية'),('كفر الشيخ'),('البحيرة'),('دمياط'),('بورسعيد'),('الإسماعيلية'),('السويس'),('الفيوم'),('بني سويف'),('المنيا'),('أسيوط'),('سوهاج'),('قنا'),('الأقصر'),('أسوان'),('البحر الأحمر'),('الوادي الجديد'),('مطروح'),('شمال سيناء'),('جنوب سيناء');
 insert into public.age_bands (name, min_age, max_age) values ('5–8',5,8),('9–12',9,12),('13–17',13,17),('بالغون 18+',18,120);
 insert into public.levels (name, min_juz, max_juz) values ('مبتدئ',0,1),('متوسط',1,5.01),('متقدم',5.01,31);
 insert into public.mastery_levels (name, rank) values ('ممتاز',1),('جيد جداً',2),('جيد',3),('يحتاج مراجعة',4);
@@ -1195,3 +1475,51 @@ insert into public.quran_ayahs (global_index, surah, ayah, juz)
 select s.first_index + g - 1, s.number, g,
        (select max(j.number) from public.juz j where j.first_index <= s.first_index + g - 1)
 from public.surahs s cross join lateral generate_series(1, s.ayah_count) g;
+
+-- ═══════ 20261201000500_views.sql ═══════
+-- القرآن يحفظ قريتنا — read views for the app
+
+-- One row per student the caller may see (security_invoker: RLS of the caller applies).
+create view public.student_overview with (security_invoker = true) as
+select s.id, s.full_name, s.gender, s.birth_year, student_age(s.birth_year) as age, s.student_type, s.status,
+       s.guardian_id, s.self_profile_id, s.village_id, sv.name as village_name, s.area_id, sa.name as area_name,
+       approved_juz(s.id) as approved_juz, claimed_juz(s.id) as claimed_juz,
+       l.name as level_name, m.name as mastery_name,
+       hs.halaqa_id, h.name as halaqa_name, h.village_id as halaqa_village_id, t.full_name as teacher_name, t.gender as teacher_gender,
+       (select q.halaqa_id from halaqa_requests q where q.student_id = s.id and q.status = 'pending' limit 1) as pending_halaqa_id
+from students s
+join villages sv on sv.id = s.village_id
+left join areas sa on sa.id = s.area_id
+left join levels l on l.id = student_level_id(s.id)
+left join mastery_levels m on m.id = s.mastery_level_id
+left join halaqa_students hs on hs.student_id = s.id and hs.left_at is null
+left join halaqas h on h.id = hs.halaqa_id
+left join teacher_directory t on t.id = h.teacher_id;
+
+-- Public card of each halaqa (no student data), readable by every signed-in user.
+create view public.halaqa_overview as
+select h.id, h.name, h.teacher_id, t.full_name as teacher_name, t.gender as teacher_gender,
+       h.student_group, b.name as age_band, h.age_band_id, lv.name as level_name, h.level_id,
+       h.village_id, v.name as village_name, mk.id as markaz_id, mk.name as markaz_name,
+       a.name as area_name, h.area_id, h.days, h.start_time, h.duration_min, h.location_text, h.capacity, h.status,
+       (select count(*)::int from halaqa_students hs where hs.halaqa_id = h.id and hs.left_at is null) as seats_taken
+from halaqas h
+join profiles t on t.id = h.teacher_id
+join age_bands b on b.id = h.age_band_id
+join levels lv on lv.id = h.level_id
+join villages v on v.id = h.village_id
+join markazes mk on mk.id = v.markaz_id
+left join areas a on a.id = h.area_id;
+
+-- Full place name of each village, for pickers and labels.
+create view public.village_directory as
+select v.id, v.name, v.status, m.id as markaz_id, m.name as markaz_name, g.id as governorate_id, g.name as governorate_name,
+       (select count(*)::int from halaqas h where h.village_id = v.id and h.status = 'active') as halaqas
+from villages v join markazes m on m.id = v.markaz_id join governorates g on g.id = m.governorate_id;
+
+revoke all on public.student_overview, public.halaqa_overview from anon;
+grant select on public.student_overview, public.halaqa_overview, public.village_directory to authenticated;
+grant select on public.village_directory to anon;
+
+select (select count(*) from public.quran_ayahs) as ayahs, (select count(*) from public.governorates) as governorates,
+       (select count(*) from pg_tables t where schemaname = 'public' and not rowsecurity) as unprotected_tables;

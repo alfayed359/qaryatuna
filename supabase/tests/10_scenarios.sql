@@ -12,40 +12,79 @@ end $$;
 create or replace function pg_temp.check(ok boolean, label text) returns void language plpgsql as $$
 begin if not ok then raise exception 'FAIL: %', label; end if; raise notice 'PASS: %', label; end $$;
 
--- ── Setup (as admin): supervisor, assistant, two teachers with approved scopes ──
+-- ── Setup: general manager (admin); villages come from a request he approves ──
 insert into auth.users (id, phone) values
- ('00000000-0000-0000-0000-0000000000a1','201111111111'),  -- main supervisor
+ ('00000000-0000-0000-0000-0000000000f0','201000000000'),  -- general manager
+ ('00000000-0000-0000-0000-0000000000a1','201111111111'),  -- will request his village → its main supervisor
  ('00000000-0000-0000-0000-0000000000a2','201122223333'),  -- assistant
+ ('00000000-0000-0000-0000-0000000000a3','201144445555'),  -- supervisor of a village in another markaz
  ('00000000-0000-0000-0000-0000000000b1','201098765432'),  -- teacher (male) juz 11-30
- ('00000000-0000-0000-0000-0000000000b2','201055556666'),  -- teacher (female) juz 1-30
+ ('00000000-0000-0000-0000-0000000000b2','201055556666'),  -- teacher (female) juz 1-30, lives in the neighbour village
+ ('00000000-0000-0000-0000-0000000000b3','201077778888'),  -- teacher (male) in the other markaz
  ('00000000-0000-0000-0000-0000000000c1','201012345678'),  -- guardian
  ('00000000-0000-0000-0000-0000000000c2','201022223333');  -- another guardian
-insert into profiles (id, auth_user_id, full_name, phone, gender, area_id) values
- ('10000000-0000-0000-0000-0000000000a1','00000000-0000-0000-0000-0000000000a1','أ. محمود الشافعي','+201111111111','m',5),
- ('10000000-0000-0000-0000-0000000000a2','00000000-0000-0000-0000-0000000000a2','أ. رضا حسن','+201122223333','m',2),
- ('10000000-0000-0000-0000-0000000000b1','00000000-0000-0000-0000-0000000000b1','الشيخ أحمد عبد الرحمن','+201098765432','m',1),
- ('10000000-0000-0000-0000-0000000000b2','00000000-0000-0000-0000-0000000000b2','أ. فاطمة محمود','+201055556666','f',3);
-insert into user_roles values
- ('10000000-0000-0000-0000-0000000000a1','supervisor_main',null,now()),
- ('10000000-0000-0000-0000-0000000000a2','supervisor_assistant',null,now()),
- ('10000000-0000-0000-0000-0000000000b1','teacher',null,now()),
- ('10000000-0000-0000-0000-0000000000b2','teacher',null,now());
-insert into memorization_ranges (teacher_id, kind, from_index, to_index, approved_by) values
- ('10000000-0000-0000-0000-0000000000b1','approved',1328,6236,'10000000-0000-0000-0000-0000000000a1'),
- ('10000000-0000-0000-0000-0000000000b2','approved',1,6236,'10000000-0000-0000-0000-0000000000a1');
+insert into profiles (id, auth_user_id, full_name, phone, gender) values
+ ('10000000-0000-0000-0000-0000000000f0','00000000-0000-0000-0000-0000000000f0','محمد فايد','+201000000000','m');
+insert into user_roles values ('10000000-0000-0000-0000-0000000000f0','admin',null,now());
 
--- ── Main supervisor creates halaqas ──
+-- A user whose village is not listed registers without a village and requests it
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a1',false); set role authenticated;
-select pg_temp.check(is_main_supervisor(), 'main supervisor recognised');
-select create_halaqa('10000000-0000-0000-0000-0000000000b1','حلقة الهدى','boys',2::smallint,1::smallint,1::smallint) as h_boys \gset
-select create_halaqa('10000000-0000-0000-0000-0000000000b2','حلقة النور','girls',3::smallint,2::smallint,3::smallint) as h_girls \gset
-select pg_temp.expect_error($$select create_halaqa('10000000-0000-0000-0000-0000000000b1','x','women',4::smallint,1::smallint,1::smallint)$$,'حلقات السيدات');
+select pg_temp.check((select count(*) from governorates) = 27, '27 governorates readable');
+select create_my_profile('أ. محمود الشافعي','m',null,null,1980::smallint) as sup1 \gset
+select request_village(5::smallint, 'منيا القمح', 'قرية النور') as vreq \gset
+select pg_temp.expect_error($$select request_village(5::smallint, 'منيا القمح', 'قرية أخرى')$$, 'طلب قيد المراجعة');
+select pg_temp.expect_error(format('select decide_village_request(%L, true)', :'vreq'), 'للمدير العام فقط');
+select pg_temp.check(not is_supervisor(), 'not a supervisor before approval');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f0',false); set role authenticated;
+select pg_temp.check((select count(*) from notifications where type = 'village_request') = 1, 'admin notified of village request');
+select decide_village_request(:'vreq', true) as v1 \gset
+select add_village(5::smallint, 'منيا القمح', 'قرية السلام') as v2 \gset
+select add_village(5::smallint, 'بلبيس', 'قرية بعيدة') as v3 \gset
+select pg_temp.check(:v1 <> :v2 and (select markaz_id from villages where id = :v1) = (select markaz_id from villages where id = :v2), 'same markaz reused');
+select pg_temp.expect_error(format('select set_village_supervisor(%s, ''01144445555'', ''main'')', :v3), 'لا يوجد حساب');
+reset role;
+insert into profiles (id, auth_user_id, full_name, phone, gender, village_id) values
+ ('10000000-0000-0000-0000-0000000000a2','00000000-0000-0000-0000-0000000000a2','أ. رضا حسن','+201122223333','m',:v1),
+ ('10000000-0000-0000-0000-0000000000a3','00000000-0000-0000-0000-0000000000a3','أ. سامي علي','+201144445555','m',:v3),
+ ('10000000-0000-0000-0000-0000000000b1','00000000-0000-0000-0000-0000000000b1','الشيخ أحمد عبد الرحمن','+201098765432','m',:v1),
+ ('10000000-0000-0000-0000-0000000000b2','00000000-0000-0000-0000-0000000000b2','أ. فاطمة محمود','+201055556666','f',:v2),
+ ('10000000-0000-0000-0000-0000000000b3','00000000-0000-0000-0000-0000000000b3','الشيخ حسن','+201077778888','m',:v3);
+insert into user_roles values
+ ('10000000-0000-0000-0000-0000000000b1','teacher',null,now()),
+ ('10000000-0000-0000-0000-0000000000b2','teacher',null,now()),
+ ('10000000-0000-0000-0000-0000000000b3','teacher',null,now());
+insert into memorization_ranges (teacher_id, kind, from_index, to_index, approved_by) values
+ ('10000000-0000-0000-0000-0000000000b1','approved',1328,6236,'10000000-0000-0000-0000-0000000000f0'),
+ ('10000000-0000-0000-0000-0000000000b2','approved',1,6236,'10000000-0000-0000-0000-0000000000f0'),
+ ('10000000-0000-0000-0000-0000000000b3','approved',1,6236,'10000000-0000-0000-0000-0000000000f0');
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f0',false); set role authenticated;
+select set_village_supervisor(:v3, '01144445555', 'main');
+select set_village_supervisor(:v2, '01111111111', 'main');   -- محمود also supervises the neighbour village
+reset role;
+
+-- ── The new main supervisor sets up his village ──
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a1',false); set role authenticated;
+select pg_temp.check(is_village_main(:v1) and not is_village_main(:v3), 'main supervisor of his village only');
+select pg_temp.check((select profiles.village_id from profiles where id = me()) = :v1, 'requester placed in his new village');
+select pg_temp.check((select count(*) from my_villages()) = 2, 'my_villages lists his 2 villages');
+select add_area(:v1, 'الشرقية') as a1 \gset
+select add_area(:v1, 'الغربية') as a2 \gset
+select pg_temp.expect_error(format('select add_area(%s, ''x'')', :v3), 'للمشرف الرئيسي للقرية فقط');
+select set_village_supervisor(:v1, '01122223333', 'assistant', '{}');
+select create_halaqa('10000000-0000-0000-0000-0000000000b1','حلقة الهدى','boys',2::smallint,1::smallint,:v1,:a1) as h_boys \gset
+select create_halaqa('10000000-0000-0000-0000-0000000000b2','حلقة النور','girls',3::smallint,2::smallint,:v2) as h_girls \gset
+select pg_temp.expect_error(format($$select create_halaqa('10000000-0000-0000-0000-0000000000b1','x','women',4::smallint,1::smallint,%s)$$, :v1),'حلقات السيدات');
+select pg_temp.expect_error(format($$select create_halaqa('10000000-0000-0000-0000-0000000000b3','y','boys',2::smallint,1::smallint,%s)$$, :v3),'غير مسموح');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a3',false); set role authenticated;
+select create_halaqa('10000000-0000-0000-0000-0000000000b3','حلقة بعيدة','girls',3::smallint,2::smallint,:v3) as h_far \gset
 reset role;
 
 -- ── Guardian signs up and adds children ──
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false); set role authenticated;
 select pg_temp.check(link_my_profile() is null, 'new phone has no profile yet');
-select create_my_profile('محمد أحمد','m',1::smallint, 1985::smallint) is not null as ok \gset
+select create_my_profile('محمد أحمد','m',:v1,:a1, 1985::smallint) is not null as ok \gset
 select add_student('عمر محمد','m',2017::smallint,'[{"f":5673,"t":6236}]') as omar \gset
 select add_student('فرح محمد','f',2011::smallint,'[{"f":4706,"t":6236}]') as farah \gset
 select pg_temp.check((select status from students where id = :'omar') = 'awaiting_assessment', 'new child waits for assessment');
@@ -53,6 +92,14 @@ select pg_temp.check(claimed_juz(:'omar') = 1, 'claimed juz 30 = 1 juz');
 select pg_temp.expect_error($$select add_student('سعيد','m',2017::smallint,'[{"f":10,"t":5}]')$$,'نطاق آيات غير صحيح');
 select pg_temp.expect_error(format('select request_halaqa(%L,%L)', :'omar', :'h_boys'),'لم يُقيَّم');
 select pg_temp.expect_error('update students set status = ''active''', 'permission denied');
+select pg_temp.check((select village_id from students where id = :'omar') = :v1, 'child belongs to guardian village');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b3',false); set role authenticated;
+select pg_temp.check(not can_see_student(:'omar'), 'teacher in another markaz cannot see the boy');
+select pg_temp.expect_error(format('select record_assessment(%L, ''[{"f":5673,"t":5800}]'', 3::smallint)', :'omar'),'غير مسموح');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a3',false); set role authenticated;
+select pg_temp.check((select count(*) from students) = 0, 'supervisor of another village sees no students here');
 reset role;
 
 -- ── Teacher assesses in person ──
@@ -74,6 +121,8 @@ reset role;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false); set role authenticated;
 select pg_temp.check((select count(*) from eligible_halaqas(:'omar')) = 1, 'omar sees exactly the boys 9-12 beginner halaqa');
 select pg_temp.expect_error(format('select request_halaqa(%L,%L)', :'omar', :'h_girls'),'الحلقة لفئة أخرى');
+select pg_temp.expect_error(format('select request_halaqa(%L,%L)', :'farah', :'h_far'),'مركز آخر');
+select pg_temp.check((select village from eligible_halaqas(:'farah')) = 'قرية السلام', 'girl offered the neighbour-village halaqa');
 select request_halaqa(:'omar', :'h_boys') as req_omar \gset
 select request_halaqa(:'farah', :'h_girls') as req_farah \gset
 select pg_temp.check((select status from students where id = :'omar') = 'requested', 'status requested');
@@ -86,22 +135,22 @@ select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a2'
 select pg_temp.expect_error(format('select decide_request(%L,true)', :'req_omar'),'غير مسموح');
 reset role;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a1',false); set role authenticated;
-select set_assistant('10000000-0000-0000-0000-0000000000a2', array['decide_requests']);
+select set_village_supervisor(:v1, '01122223333', 'assistant', array['decide_requests','transfer_students']);
 reset role;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a2',false); set role authenticated;
 select decide_request(:'req_omar', true);
 select pg_temp.check((select status from students where id = :'omar') = 'active', 'omar active after approval');
-select pg_temp.expect_error(format('select transfer_student(%L,%L)', :'omar', :'h_girls'),'النقل للمشرف فقط');
+select pg_temp.expect_error(format('select transfer_student(%L,%L)', :'omar', :'h_girls'),'النقل للمشرف فقط');  -- not his village
 reset role;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a1',false); set role authenticated;
 select decide_request(:'req_farah', true);
 reset role;
 
 -- ── Capacity 10: fill boys halaqa to 10, the 11th is refused (admin inserts bypass RPC but not triggers) ──
-insert into students (student_type, guardian_id, full_name, gender, birth_year)
-select 'child', (select id from profiles where phone='+201012345678'), 'طالب ' || g, 'm', 2016 from generate_series(1,10) g;
+insert into students (student_type, guardian_id, full_name, gender, birth_year, village_id)
+select 'child', (select id from profiles where phone='+201012345678'), 'طالب ' || g, 'm', 2016, :v1 from generate_series(1,10) g;
 insert into memorization_ranges (student_id, kind, from_index, to_index, approved_by)
-select id, 'approved', 6100, 6236, '10000000-0000-0000-0000-0000000000a1' from students where full_name like 'طالب %';
+select id, 'approved', 6100, 6236, '10000000-0000-0000-0000-0000000000f0' from students where full_name like 'طالب %';
 do $$ declare s record; n int := 0; begin
   for s in select id from students where full_name like 'طالب %' order by full_name loop
     begin
@@ -129,12 +178,12 @@ select pg_temp.check((select count(*) from weekly_report_revisions) = 1, 'report
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false); set role authenticated;
 select pg_temp.check((select attendance_pct from monthly_report(:'omar','2026-11-01')) = 67, 'monthly attendance 2/3 = 67%');
 select pg_temp.check((select count(*) from notifications) >= 3, 'guardian got notifications');
-select pg_temp.expect_error('select supervisor_dashboard()','غير مسموح');
+select pg_temp.expect_error(format('select supervisor_dashboard(%s)', :v1),'غير مسموح');
 reset role;
 
 -- ── Registration on behalf, then the owner claims the account by OTP ──
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false); set role authenticated;
-select register_on_behalf('سيد عبده','01033334444','m',4::smallint,'[{"name":"يوسف سيد","gender":"m","birth_year":2019}]') as proxy \gset
+select register_on_behalf('سيد عبده','01033334444','m',:v1,:a2,'[{"name":"يوسف سيد","gender":"m","birth_year":2019}]') as proxy \gset
 reset role;
 insert into auth.users (id, phone) values ('00000000-0000-0000-0000-0000000000c3','201033334444');
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c3',false); set role authenticated;
@@ -142,13 +191,16 @@ select pg_temp.check(link_my_profile() = :'proxy', 'owner claimed the account cr
 select pg_temp.check((select count(*) from students) = 1, 'and sees his child');
 reset role;
 
--- ── Settings change applies immediately; audit trail exists ──
+-- ── Settings (general manager only) apply immediately; audit trail exists ──
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a1',false); set role authenticated;
+select pg_temp.expect_error('select update_settings(16::smallint, 14::smallint)','للمدير العام فقط');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000f0',false); set role authenticated;
 select update_settings(16::smallint, 14::smallint);
 select pg_temp.check(teacher_allowed_for('10000000-0000-0000-0000-0000000000b1', :'farah'), 'girl 15 allowed with male teacher when threshold = 16');
 select update_settings(14::smallint, 14::smallint);
 select pg_temp.expect_error(format('select transfer_student(%L,%L)', :'farah', :'h_boys'),'الحلقة لفئة أخرى');
-select pg_temp.check((select (supervisor_dashboard()->>'full_halaqas')::int) = 1, 'dashboard: 1 full halaqa');
+select pg_temp.check((select (supervisor_dashboard(:v1)->>'full_halaqas')::int) = 1, 'dashboard: 1 full halaqa');
 select pg_temp.check((select count(*) from audit_logs) > 20, 'audit log recorded ' || (select count(*) from audit_logs) || ' changes');
 reset role;
 
@@ -159,6 +211,8 @@ select pg_temp.check((select count(*) from student_overview) = 12, 'guardian ove
 select pg_temp.check((select halaqa_name from student_overview where id = :'omar') = 'حلقة الهدى', 'overview shows halaqa name and teacher');
 select pg_temp.check((select teacher_name from student_overview where id = :'omar') is not null, 'teacher name visible to guardian');
 select pg_temp.check((select seats_taken from halaqa_overview where name='حلقة الهدى') = 10, 'halaqa overview seats 10');
+select pg_temp.check((select village_name from student_overview where id = :'omar') = 'قرية النور', 'overview shows village');
+select pg_temp.check((select count(*) from village_directory) = 3, 'village directory lists 3 villages');
 reset role;
 \echo VIEWS PASSED
 \echo ALL SCENARIOS PASSED

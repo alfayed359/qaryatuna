@@ -1,6 +1,7 @@
 -- القرآن يحفظ قريتنا — reference data and default settings (v0.2 §18 defaults, editable)
 
-insert into public.areas (name, sort_order) values ('الشرقية',1),('الغربية',2),('البحرية',3),('القبلية',4),('وسط البلد',5);
+-- 27 Egyptian governorates. Markazes, villages and areas are added from the app (village requests).
+insert into public.governorates (name) values ('القاهرة'),('الجيزة'),('الإسكندرية'),('القليوبية'),('الشرقية'),('الدقهلية'),('الغربية'),('المنوفية'),('كفر الشيخ'),('البحيرة'),('دمياط'),('بورسعيد'),('الإسماعيلية'),('السويس'),('الفيوم'),('بني سويف'),('المنيا'),('أسيوط'),('سوهاج'),('قنا'),('الأقصر'),('أسوان'),('البحر الأحمر'),('الوادي الجديد'),('مطروح'),('شمال سيناء'),('جنوب سيناء');
 insert into public.age_bands (name, min_age, max_age) values ('5–8',5,8),('9–12',9,12),('13–17',13,17),('بالغون 18+',18,120);
 insert into public.levels (name, min_juz, max_juz) values ('مبتدئ',0,1),('متوسط',1,5.01),('متقدم',5.01,31);
 insert into public.mastery_levels (name, rank) values ('ممتاز',1),('جيد جداً',2),('جيد',3),('يحتاج مراجعة',4);
