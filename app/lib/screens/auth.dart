@@ -66,7 +66,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
     return '+2$d';
   }
 
-  Future<void> send({bool sms = false}) async {
+  Future<void> send({bool sms = true}) async {  // SMS for now; WhatsApp once a sender is approved
     final n = normalise(phone.text);
     if (n == null) {
       setState(() => err = 'اكتب رقم موبايل مصري صحيح من 11 رقم يبدأ بـ 010 أو 011 أو 012 أو 015');
@@ -132,7 +132,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
               onSubmitted: (_) => send(),
             ),
             const SizedBox(height: 8),
-            const Text('سيصلك كود على واتساب، وإن لم يصل يُرسل برسالة SMS.', style: TextStyle(color: Colors.black54)),
+            const Text('سيصلك كود في رسالة SMS على هذا الرقم.', style: TextStyle(color: Colors.black54)),
           ] else ...[
             Text('أرسلنا الكود إلى $e164', textDirection: TextDirection.rtl),
             const SizedBox(height: 10),
