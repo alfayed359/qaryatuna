@@ -95,12 +95,15 @@ create table public.juz (
 
 -- ───────────── People ─────────────
 -- A profile can exist before its owner ever signs in (created on behalf of a guardian
--- without a smartphone). It is linked to auth.users when that phone number verifies by OTP.
+-- without a smartphone). It is linked to auth.users when its owner signs in with the e-mail
+-- the supervisor recorded for it (or, later, with the same phone number by OTP).
+-- Sign-in is by e-mail code; the phone is the contact number the user types in.
 create table public.profiles (
   id uuid primary key default gen_random_uuid(),
   auth_user_id uuid unique references auth.users(id) on delete set null,
   full_name text not null check (length(trim(full_name)) between 2 and 80),
-  phone text not null unique check (phone ~ '^\+201[0125][0-9]{8}$'),  -- Egyptian mobile, E.164
+  phone text not null unique check (phone ~ '^\+201[0125][0-9]{8}$'),  -- Egyptian mobile, E.164 (contact number)
+  email text unique check (email = lower(email) and email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
   gender char(1) not null check (gender in ('m','f')),
   birth_year smallint check (birth_year between 1920 and 2030),
   village_id int references public.villages(id),      -- null until the village is approved

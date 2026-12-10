@@ -31,11 +31,11 @@ class WelcomeScreen extends StatelessWidget {
                     textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: Color(0xFF3D5A45))),
                 const Spacer(flex: 2),
                 FilledButton(
-                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PhoneScreen())),
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen())),
                   child: const Text('تسجيل الدخول أو حساب جديد'),
                 ),
                 const SizedBox(height: 8),
-                const Text('الدخول برقم الموبايل فقط، بدون كلمة سر',
+                const Text('الدخول بالإيميل وكود، بدون كلمة سر',
                     textAlign: TextAlign.center, style: TextStyle(color: Colors.black54)),
               ]),
             ),
@@ -44,32 +44,23 @@ class WelcomeScreen extends StatelessWidget {
       );
 }
 
-/// Phone number → OTP (WhatsApp first, SMS as fallback) → signed in.
-class PhoneScreen extends StatefulWidget {
-  const PhoneScreen({super.key});
+/// E-mail → 6-digit code by e-mail → signed in. No password.
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
   @override
-  State<PhoneScreen> createState() => _PhoneScreenState();
+  State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _PhoneScreenState extends State<PhoneScreen> {
-  final phone = TextEditingController(), code = TextEditingController();
+class _LoginScreenState extends State<LoginScreen> {
+  final email = TextEditingController(), code = TextEditingController();
   bool sent = false, busy = false;
   String? err;
-  String e164 = '';
+  String address = '';
 
-  String? normalise(String input) {
-    var d = input.replaceAll(RegExp(r'\D'), '');
-    if (d.startsWith('0020')) d = d.substring(4);
-    if (d.startsWith('20') && d.length == 12) d = d.substring(2);
-    if (d.startsWith('1') && d.length == 10) d = '0$d';
-    if (!RegExp(r'^01[0125]\d{8}$').hasMatch(d)) return null;
-    return '+2$d';
-  }
-
-  Future<void> send({bool sms = true}) async {  // SMS for now; WhatsApp once a sender is approved
-    final n = normalise(phone.text);
-    if (n == null) {
-      setState(() => err = 'اكتب رقم موبايل مصري صحيح من 11 رقم يبدأ بـ 010 أو 011 أو 012 أو 015');
+  Future<void> send() async {
+    final e = email.text.trim().toLowerCase();
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(e)) {
+      setState(() => err = 'اكتب إيميل صحيح، مثال: name@gmail.com');
       return;
     }
     setState(() {
@@ -77,28 +68,15 @@ class _PhoneScreenState extends State<PhoneScreen> {
       err = null;
     });
     try {
-      await db.auth.signInWithOtp(phone: n, channel: sms ? OtpChannel.sms : OtpChannel.whatsapp);
+      await db.auth.signInWithOtp(email: e, shouldCreateUser: true);
       setState(() {
-        e164 = n;
+        address = e;
         sent = true;
       });
-    } catch (e) {
-      if (!sms) {
-        // WhatsApp not available for this number/provider: fall back to SMS once.
-        try {
-          await db.auth.signInWithOtp(phone: n, channel: OtpChannel.sms);
-          setState(() {
-            e164 = n;
-            sent = true;
-          });
-        } catch (e2) {
-          setState(() => err = errorText(e2));
-        }
-      } else {
-        setState(() => err = errorText(e));
-      }
+    } catch (x) {
+      setState(() => err = errorText(x));
     }
-    setState(() => busy = false);
+    if (mounted) setState(() => busy = false);
   }
 
   Future<void> verify() async {
@@ -107,10 +85,10 @@ class _PhoneScreenState extends State<PhoneScreen> {
       err = null;
     });
     try {
-      await db.auth.verifyOTP(phone: e164, token: code.text.trim(), type: OtpType.sms);
+      await db.auth.verifyOTP(email: address, token: code.text.trim(), type: OtpType.email);
       if (mounted) Navigator.popUntil(context, (r) => r.isFirst);
-    } catch (e) {
-      setState(() => err = errorText(e));
+    } catch (x) {
+      setState(() => err = errorText(x));
     }
     if (mounted) setState(() => busy = false);
   }
@@ -121,32 +99,38 @@ class _PhoneScreenState extends State<PhoneScreen> {
         body: Body([
           const SizedBox(height: 16),
           if (!sent) ...[
-            const Text('رقم الموبايل', style: TextStyle(fontWeight: FontWeight.w700)),
+            const Text('الإيميل', style: TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
             TextField(
-              controller: phone,
+              controller: email,
               autofocus: true,
-              keyboardType: TextInputType.phone,
+              keyboardType: TextInputType.emailAddress,
+              autocorrect: false,
               textDirection: TextDirection.ltr,
-              decoration: const InputDecoration(hintText: '01012345678', prefixText: '+20  '),
+              decoration: const InputDecoration(hintText: 'name@gmail.com'),
               onSubmitted: (_) => send(),
             ),
             const SizedBox(height: 8),
-            const Text('سيصلك كود في رسالة SMS على هذا الرقم.', style: TextStyle(color: Colors.black54)),
+            const Text('هيوصلك كود من 6 أرقام على الإيميل ده. لو موبايلك أندرويد، إيميلك غالباً هو حساب Gmail اللي على الموبايل.',
+                style: TextStyle(color: Colors.black54)),
           ] else ...[
-            Text('أرسلنا الكود إلى $e164', textDirection: TextDirection.rtl),
+            Text('أرسلنا الكود إلى $address', textDirection: TextDirection.rtl),
+            const SizedBox(height: 4),
+            const Text('افتح تطبيق Gmail. لو مش لاقيه، دوّر في Spam أو الرسائل غير المرغوب فيها.',
+                style: TextStyle(color: Colors.black54)),
             const SizedBox(height: 10),
             TextField(
               controller: code,
               autofocus: true,
               keyboardType: TextInputType.number,
               textAlign: TextAlign.center,
+              maxLength: 8,
               style: const TextStyle(fontSize: 24, letterSpacing: 8),
-              decoration: const InputDecoration(hintText: '••••••'),
+              decoration: const InputDecoration(hintText: '••••••', counterText: ''),
               onSubmitted: (_) => verify(),
             ),
-            TextButton(onPressed: busy ? null : () => send(sms: true), child: const Text('لم يصل؟ أعد الإرسال')),
-            TextButton(onPressed: () => setState(() => sent = false), child: const Text('تغيير الرقم')),
+            TextButton(onPressed: busy ? null : send, child: const Text('لم يصل؟ أعد الإرسال')),
+            TextButton(onPressed: () => setState(() => sent = false), child: const Text('تغيير الإيميل')),
           ],
           if (err != null) Note(err!, error: true),
           const SizedBox(height: 16),
@@ -160,7 +144,6 @@ class _PhoneScreenState extends State<PhoneScreen> {
       );
 }
 
-/// First sign-in of a new phone number: create the guardian profile.
 class CreateProfileScreen extends StatefulWidget {
   final VoidCallback onDone;
   const CreateProfileScreen({super.key, required this.onDone});
@@ -169,20 +152,21 @@ class CreateProfileScreen extends StatefulWidget {
 }
 
 class _CreateProfileScreenState extends State<CreateProfileScreen> {
-  final name = TextEditingController(), year = TextEditingController();
+  final name = TextEditingController(), year = TextEditingController(), phone = TextEditingController();
   final place = PlaceChoice();
   String gender = 'm';
   bool busy = false;
 
   Future<void> save() async {
-    if (name.text.trim().length < 2 || !place.ready) {
-      showMsg(context, 'اكتب الاسم واختر قريتك', error: true);
+    if (name.text.trim().length < 2 || phone.text.trim().length < 10 || !place.ready) {
+      showMsg(context, 'اكتب الاسم ورقم الموبايل واختر قريتك', error: true);
       return;
     }
     setState(() => busy = true);
     final ok = await attempt(context, () async {
       await db.rpc('create_my_profile', params: {
         'p_full_name': name.text.trim(),
+        'p_phone': phone.text.trim(),
         'p_gender': gender,
         'p_village': place.missing ? null : place.village,
         'p_area': place.missing ? null : place.area,
@@ -203,6 +187,15 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
         body: Body([
           const SizedBox(height: 8),
           TextField(controller: name, decoration: const InputDecoration(labelText: 'الاسم الكامل')),
+          const SizedBox(height: 12),
+          TextField(
+            controller: phone,
+            keyboardType: TextInputType.phone,
+            textDirection: TextDirection.ltr,
+            decoration: const InputDecoration(labelText: 'رقم الموبايل (واتساب)', hintText: '01012345678'),
+          ),
+          const SizedBox(height: 4),
+          const Text('يظهر للمحفّظ والمشرف فقط للتواصل معك.', style: TextStyle(color: Colors.black54, fontSize: 13)),
           const SizedBox(height: 12),
           SegmentedButton<String>(
             segments: const [ButtonSegment(value: 'm', label: Text('ذكر')), ButtonSegment(value: 'f', label: Text('أنثى'))],

@@ -112,6 +112,7 @@ class AccountScreen extends StatelessWidget {
           padding: const EdgeInsets.all(14),
           child: Column(children: [
             KV('الاسم', asStr(p['full_name'])),
+            KV('الإيميل', asStr(p['email'])),
             KV('الموبايل', asStr(p['phone'])),
             KV('القرية', s.placeText),
             KV('الأدوار', [
@@ -238,7 +239,7 @@ class RegisterOnBehalfScreen extends StatefulWidget {
 }
 
 class _RegisterOnBehalfScreenState extends State<RegisterOnBehalfScreen> {
-  final name = TextEditingController(), phone = TextEditingController();
+  final name = TextEditingController(), phone = TextEditingController(), email = TextEditingController();
   final childName = TextEditingController(), childYear = TextEditingController();
   String gender = 'm', childGender = 'm';
   int? area;
@@ -257,7 +258,7 @@ class _RegisterOnBehalfScreenState extends State<RegisterOnBehalfScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('تسجيل ولي أمر بالنيابة')),
       body: Body([
-        const Note('لولي أمر بدون موبايل ذكي. الحساب يكون غير مُفعّل حتى يسجل صاحب الرقم الدخول بنفسه، فيستلمه بأبنائه.'),
+        const Note('لولي أمر بدون موبايل ذكي. أنت تتابع أبناءه، ولو كتبت إيميله يقدر يدخل بيه بعدين ويستلم الحساب.'),
         const SizedBox(height: 12),
         TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم ولي الأمر')),
         const SizedBox(height: 10),
@@ -266,6 +267,13 @@ class _RegisterOnBehalfScreenState extends State<RegisterOnBehalfScreen> {
             keyboardType: TextInputType.phone,
             textDirection: TextDirection.ltr,
             decoration: const InputDecoration(labelText: 'رقم موبايله', hintText: '010xxxxxxxx')),
+        const SizedBox(height: 10),
+        TextField(
+            controller: email,
+            keyboardType: TextInputType.emailAddress,
+            textDirection: TextDirection.ltr,
+            decoration: const InputDecoration(labelText: 'إيميله (اختياري)', hintText: 'name@gmail.com')),
+        const Text('لو له إيميل، يقدر يدخل بيه بعدين ويستلم حسابه وأبناءه.', style: TextStyle(color: Colors.black54, fontSize: 13)),
         const SizedBox(height: 10),
         SegmentedButton<String>(
           segments: const [ButtonSegment(value: 'm', label: Text('ذكر')), ButtonSegment(value: 'f', label: Text('أنثى'))],
@@ -316,11 +324,12 @@ class _RegisterOnBehalfScreenState extends State<RegisterOnBehalfScreen> {
                 'p_gender': gender,
                 'p_village': village,
                 'p_area': area,
+                'p_email': email.text.trim().isEmpty ? null : email.text.trim(),
                 'p_children': [
                   {'name': childName.text.trim(), 'gender': childGender, 'birth_year': int.parse(childYear.text)},
                 ],
               }),
-              success: 'تم إنشاء الحساب (غير مُفعّل حتى يتحقق صاحب الرقم)',
+              success: 'تم إنشاء الحساب',
             );
             if (ok && context.mounted) Navigator.pop(context);
           },

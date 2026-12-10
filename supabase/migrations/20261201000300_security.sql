@@ -81,7 +81,7 @@ grant execute on function
   public.approved_juz(uuid), public.claimed_juz(uuid), public.student_level_id(uuid), public.student_age(smallint),
   public.eligibility_errors(uuid, uuid), public.can_see_student(uuid), public.is_teacher_of(uuid),
   public.teacher_allowed_for(uuid, uuid), public.teacher_covers(uuid, int, int),
-  public.link_my_profile(), public.create_my_profile(text, char, int, int, smallint), public.set_my_place(int, int),
+  public.link_my_profile(), public.create_my_profile(text, text, char, int, int, smallint), public.set_claim_email(text, text), public.egypt_phone(text), public.set_my_place(int, int),
   public.request_village(smallint, text, text), public.decide_village_request(uuid, boolean, text),
   public.add_village(smallint, text, text), public.add_area(int, text),
   public.set_village_supervisor(int, text, text, text[]), public.my_villages(),
@@ -94,7 +94,7 @@ grant execute on function
   public.request_halaqa(uuid, uuid), public.cancel_request(uuid), public.decide_request(uuid, boolean, text),
   public.transfer_student(uuid, uuid, text), public.stop_student(uuid, text),
   public.submit_weekly_report(uuid, date, smallint, smallint, smallint, smallint, smallint, smallint, smallint, text, text),
-  public.register_on_behalf(text, text, char, int, int, jsonb),
+  public.register_on_behalf(text, text, char, int, int, jsonb, text),
   public.update_settings(smallint, smallint),
   public.mark_notifications_read(), public.register_device(text, text),
   public.eligible_halaqas(uuid), public.monthly_report(uuid, date), public.supervisor_dashboard(int)

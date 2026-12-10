@@ -10,19 +10,19 @@ exception when others then
   raise notice 'PASS (refused): %', sqlerrm;
 end $$;
 create or replace function pg_temp.check(ok boolean, label text) returns void language plpgsql as $$
-begin if not ok then raise exception 'FAIL: %', label; end if; raise notice 'PASS: %', label; end $$;
+begin if ok is not true then raise exception 'FAIL: %', label; end if; raise notice 'PASS: %', label; end $$;
 
 -- ── Setup: general manager (admin); villages come from a request he approves ──
-insert into auth.users (id, phone) values
- ('00000000-0000-0000-0000-0000000000f0','201000000000'),  -- general manager
- ('00000000-0000-0000-0000-0000000000a1','201111111111'),  -- will request his village → its main supervisor
- ('00000000-0000-0000-0000-0000000000a2','201122223333'),  -- assistant
- ('00000000-0000-0000-0000-0000000000a3','201144445555'),  -- supervisor of a village in another markaz
- ('00000000-0000-0000-0000-0000000000b1','201098765432'),  -- teacher (male) juz 11-30
- ('00000000-0000-0000-0000-0000000000b2','201055556666'),  -- teacher (female) juz 1-30, lives in the neighbour village
- ('00000000-0000-0000-0000-0000000000b3','201077778888'),  -- teacher (male) in the other markaz
- ('00000000-0000-0000-0000-0000000000c1','201012345678'),  -- guardian
- ('00000000-0000-0000-0000-0000000000c2','201022223333');  -- another guardian
+insert into auth.users (id, email) values
+ ('00000000-0000-0000-0000-0000000000f0','f0@example.com'),  -- general manager
+ ('00000000-0000-0000-0000-0000000000a1','a1@example.com'),  -- will request his village → its main supervisor
+ ('00000000-0000-0000-0000-0000000000a2','a2@example.com'),  -- assistant
+ ('00000000-0000-0000-0000-0000000000a3','a3@example.com'),  -- supervisor of a village in another markaz
+ ('00000000-0000-0000-0000-0000000000b1','b1@example.com'),  -- teacher (male) juz 11-30
+ ('00000000-0000-0000-0000-0000000000b2','b2@example.com'),  -- teacher (female) juz 1-30, lives in the neighbour village
+ ('00000000-0000-0000-0000-0000000000b3','b3@example.com'),  -- teacher (male) in the other markaz
+ ('00000000-0000-0000-0000-0000000000c1','c1@example.com'),  -- guardian
+ ('00000000-0000-0000-0000-0000000000c2','c2@example.com');  -- another guardian
 insert into profiles (id, auth_user_id, full_name, phone, gender) values
  ('10000000-0000-0000-0000-0000000000f0','00000000-0000-0000-0000-0000000000f0','محمد فايد','+201000000000','m');
 insert into user_roles values ('10000000-0000-0000-0000-0000000000f0','admin',null,now());
@@ -30,7 +30,7 @@ insert into user_roles values ('10000000-0000-0000-0000-0000000000f0','admin',nu
 -- A user whose village is not listed registers without a village and requests it
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a1',false); set role authenticated;
 select pg_temp.check((select count(*) from governorates) = 27, '27 governorates readable');
-select create_my_profile('أ. محمود الشافعي','m',null,null,1980::smallint) as sup1 \gset
+select create_my_profile('أ. محمود الشافعي','01111111111','m',null,null,1980::smallint) as sup1 \gset
 select request_village(5::smallint, 'منيا القمح', 'قرية النور') as vreq \gset
 select pg_temp.expect_error($$select request_village(5::smallint, 'منيا القمح', 'قرية أخرى')$$, 'طلب قيد المراجعة');
 select pg_temp.expect_error(format('select decide_village_request(%L, true)', :'vreq'), 'للمدير العام فقط');
@@ -84,7 +84,11 @@ reset role;
 -- ── Guardian signs up and adds children ──
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false); set role authenticated;
 select pg_temp.check(link_my_profile() is null, 'new phone has no profile yet');
-select create_my_profile('محمد أحمد','m',:v1,:a1, 1985::smallint) is not null as ok \gset
+select pg_temp.expect_error(format('select create_my_profile(''محمد أحمد'',''01111111111'',''m'',%s)', :v1), 'مسجل بالفعل');
+select pg_temp.expect_error(format('select create_my_profile(''محمد أحمد'',''0123'',''m'',%s)', :v1), 'رقم موبايل مصري');
+select create_my_profile('محمد أحمد','0101 234 5678','m',:v1,:a1, 1985::smallint) is not null as ok \gset
+select pg_temp.check((select phone from profiles where id = me()) = '+201012345678', 'typed phone normalised');
+select pg_temp.check((select email from profiles where id = me()) = 'c1@example.com', 'e-mail taken from the sign-in');
 select add_student('عمر محمد','m',2017::smallint,'[{"f":5673,"t":6236}]') as omar \gset
 select add_student('فرح محمد','f',2011::smallint,'[{"f":4706,"t":6236}]') as farah \gset
 select pg_temp.check((select status from students where id = :'omar') = 'awaiting_assessment', 'new child waits for assessment');
@@ -109,7 +113,9 @@ select pg_temp.check(not can_see_student(:'farah'), 'male teacher cannot see gir
 select pg_temp.expect_error(format('select record_assessment(%L, ''[{"f":1,"t":7}]'', 3::smallint)', :'omar'),'خارج نطاق اعتمادك');
 select record_assessment(:'omar', '[{"f":5673,"t":5800}]', 3::smallint, 'إتمام جزء عم', '2027-03-01');
 select pg_temp.check(student_level_id(:'omar') = 1, 'omar level = مبتدئ');
+reset role;
 select pg_temp.check((select status from students where id = :'omar') = 'assessed', 'status assessed');
+set role authenticated;
 select pg_temp.expect_error(format('select record_assessment(%L, ''[{"f":5673,"t":6236}]'', 1::smallint)', :'farah'),'غير مسموح');
 reset role;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b2',false); set role authenticated;
@@ -181,11 +187,12 @@ select pg_temp.check((select count(*) from notifications) >= 3, 'guardian got no
 select pg_temp.expect_error(format('select supervisor_dashboard(%s)', :v1),'غير مسموح');
 reset role;
 
--- ── Registration on behalf, then the owner claims the account by OTP ──
+-- ── Registration on behalf, then the owner signs in with the e-mail the teacher added ──
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false); set role authenticated;
 select register_on_behalf('سيد عبده','01033334444','m',:v1,:a2,'[{"name":"يوسف سيد","gender":"m","birth_year":2019}]') as proxy \gset
+select set_claim_email('01033334444', 'Sayed@Example.com');
 reset role;
-insert into auth.users (id, phone) values ('00000000-0000-0000-0000-0000000000c3','201033334444');
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-0000000000c3','sayed@example.com');
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c3',false); set role authenticated;
 select pg_temp.check(link_my_profile() = :'proxy', 'owner claimed the account created on his behalf');
 select pg_temp.check((select count(*) from students) = 1, 'and sees his child');
