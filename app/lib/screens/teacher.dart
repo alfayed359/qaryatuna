@@ -71,6 +71,7 @@ class TeacherHome extends StatelessWidget {
                 StatBox('${d.awaiting}', 'في انتظار التقييم'),
               ]),
             if (h != null) ...[
+              OnlineHalaqaCard(halaqa: h),
               NavTile('إضافة تقرير أسبوعي',
                   icon: Icons.edit_note,
                   subtitle: 'الأسبوع: ${weekLabel(weekStart())}',

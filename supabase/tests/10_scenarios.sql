@@ -269,6 +269,24 @@ select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1'
 select pg_temp.check((select count(*) from notifications where type = 'recitation') = 1, 'teacher told about the home recording');
 reset role;
 
+-- ── Online halaqa ──
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false); set role authenticated;
+select start_online_session() as room \gset
+select pg_temp.check(start_online_session() = :'room', 'starting twice returns the same room');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false); set role authenticated;
+select pg_temp.check((select room from online_sessions where ended_at is null) = :'room', 'guardian sees the open room');
+select pg_temp.check((select count(*) from notifications where type = 'online_halaqa') = 10, 'guardian notified for each child in the halaqa');
+select pg_temp.expect_error('select start_online_session()', 'ليس لديك حلقة');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a3',false); set role authenticated;
+select pg_temp.check((select count(*) from online_sessions) = 0, 'other village supervisor does not see it');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false); set role authenticated;
+select end_online_session();
+select pg_temp.check((select count(*) from online_sessions where ended_at is null) = 0, 'teacher ended the session');
+reset role;
+
 -- ── Views respect visibility ──
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false); set role authenticated;
 select pg_temp.check((select count(*) from student_overview) = 12, 'guardian overview shows his 12 students (2 + 10 test)');

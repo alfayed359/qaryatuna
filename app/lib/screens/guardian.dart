@@ -204,6 +204,7 @@ class _StudentScreenState extends State<StudentScreen> {
                   trailing: Tag.status(asStr(s['status'])),
                 ),
               ),
+              if (s['halaqa_id'] != null) OnlineBanner(asStr(s['halaqa_id'])),
               const SizedBox(height: 12),
               SegmentedButton<int>(
                 segments: const [

@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../data/api.dart';
 import '../data/quran.dart';
@@ -751,5 +752,124 @@ class _RecordRecitationScreenState extends State<RecordRecitationScreen> {
             FilledButton(onPressed: busy ? null : upload, child: const Text('إرسال')),
           ],
         ]),
+      );
+}
+
+// ───────────── Online halaqa (Jitsi Meet) ─────────────
+
+String meetUrl(String room) => 'https://meet.jit.si/$room';
+
+Future<void> openRoom(BuildContext context, String room) async {
+  final ok = await launchUrl(Uri.parse(meetUrl(room)), mode: LaunchMode.externalApplication);
+  if (!ok && context.mounted) showMsg(context, 'تعذّر فتح الحلقة', error: true);
+}
+
+/// Teacher: start, join, or end the online halaqa.
+class OnlineHalaqaCard extends StatefulWidget {
+  final Rec halaqa;
+  const OnlineHalaqaCard({super.key, required this.halaqa});
+  @override
+  State<OnlineHalaqaCard> createState() => _OnlineHalaqaCardState();
+}
+
+class _OnlineHalaqaCardState extends State<OnlineHalaqaCard> {
+  String? room;
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    db
+        .from('online_sessions')
+        .select('room')
+        .eq('halaqa_id', widget.halaqa['id'])
+        .isFilter('ended_at', null)
+        .maybeSingle()
+        .then((r) => mounted ? setState(() => room = r == null ? null : asStr(r['room'])) : null);
+  }
+
+  @override
+  Widget build(BuildContext context) => Card(
+        color: room == null ? null : greenSoft,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              const Icon(Icons.videocam_outlined, color: green),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: Text(room == null ? 'حلقة أونلاين' : 'الحلقة أونلاين الآن',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+            ]),
+            const SizedBox(height: 4),
+            Text(
+                room == null
+                    ? 'مكالمة صوت وصورة مجانية. أولياء أمور طلابك يصلهم إشعار ويدخلون من ملف الطالب.'
+                    : 'طلابك يدخلون من ملف الطالب. أنهِ الحلقة عند الانتهاء.',
+                style: const TextStyle(color: Colors.black54)),
+            const SizedBox(height: 10),
+            if (room == null)
+              FilledButton.icon(
+                icon: const Icon(Icons.play_arrow),
+                label: const Text('ابدأ حلقة أونلاين'),
+                onPressed: busy
+                    ? null
+                    : () async {
+                        setState(() => busy = true);
+                        String? r;
+                        final ok = await attempt(context, () async => r = asStr(await db.rpc('start_online_session')),
+                            success: 'تم إبلاغ أولياء الأمور');
+                        if (mounted) setState(() => busy = false);
+                        if (ok && r != null && context.mounted) {
+                          setState(() => room = r);
+                          await openRoom(context, r!);
+                        }
+                      },
+              )
+            else
+              Row(children: [
+                Expanded(
+                    child: FilledButton(onPressed: () => openRoom(context, room!), child: const Text('ادخل الحلقة'))),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () async {
+                      if (await attempt(context, () => db.rpc('end_online_session'), success: 'انتهت الحلقة')) {
+                        setState(() => room = null);
+                      }
+                    },
+                    child: const Text('إنهاء'),
+                  ),
+                ),
+              ]),
+          ]),
+        ),
+      );
+}
+
+/// Guardian: a banner while his child's halaqa is online.
+class OnlineBanner extends StatelessWidget {
+  final String halaqaId;
+  const OnlineBanner(this.halaqaId, {super.key});
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>?>(
+        future: db.from('online_sessions').select('room').eq('halaqa_id', halaqaId).isFilter('ended_at', null).maybeSingle(),
+        builder: (context, snap) {
+          final r = snap.data;
+          if (r == null) return const SizedBox.shrink();
+          return Card(
+            color: greenSoft,
+            child: ListTile(
+              leading: const Icon(Icons.videocam, color: green),
+              title: const Text('الحلقة أونلاين الآن', style: TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: const Text('اضغط للدخول'),
+              trailing: FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size(80, 40)),
+                onPressed: () => openRoom(context, asStr(r['room'])),
+                child: const Text('ادخل'),
+              ),
+            ),
+          );
+        },
       );
 }

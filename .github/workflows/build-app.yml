@@ -34,6 +34,9 @@ jobs:
           # Microphone for recorded recitations
           grep -q 'android.permission.RECORD_AUDIO' android/app/src/main/AndroidManifest.xml || \
             sed -i 's#<application#<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+          # Open https links (online halaqa) in the Jitsi app or the browser
+          grep -q 'android:scheme="https"' android/app/src/main/AndroidManifest.xml || \
+            sed -i 's#</manifest>#    <queries><intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent></queries>\n</manifest>#' android/app/src/main/AndroidManifest.xml
           grep -q NSMicrophoneUsageDescription ios/Runner/Info.plist || \
             sed -i 's#^</dict>$#\t<key>NSMicrophoneUsageDescription</key>\n\t<string>لتسجيل تسميع الطالب</string>\n</dict>#' ios/Runner/Info.plist
       - run: flutter pub get
