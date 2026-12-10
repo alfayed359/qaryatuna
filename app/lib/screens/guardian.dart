@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/api.dart';
 import '../data/quran.dart';
 import '../ui/widgets.dart';
+import 'progress.dart';
 
 Future<List<Rec>> myStudents() {
   final me = AppSession.instance.profileId;
@@ -57,6 +58,9 @@ class GuardianHome extends StatelessWidget {
               const SizedBox(height: 10),
               OutlinedButton(onPressed: () => open(const AddStudentScreen(self: true)), child: const Text('أضفني كطالب')),
             ],
+            if (AppSession.instance.villageId != null)
+              NavTile('لوحة الشرف', icon: Icons.emoji_events_outlined,
+                  onTap: () => open(HonorBoardScreen(village: AppSession.instance.villageId!))),
           ]);
         },
       );
@@ -139,9 +143,10 @@ class _StudentData {
   final List<AyahRange> claimed, approved;
   final Rec? goal, halaqa, request, lastRejected;
   final List<Rec> reports;
-  final Rec? month;
+  final Rec? month, plan;
+  final List<Rec> stars, attendance;
   _StudentData(this.s, this.claimed, this.approved, this.goal, this.halaqa, this.request, this.lastRejected, this.reports,
-      this.month);
+      this.month, this.plan, this.stars, this.attendance);
 }
 
 class StudentScreen extends StatefulWidget {
@@ -172,7 +177,15 @@ class _StudentScreenState extends State<StudentScreen> {
       if (r['status'] == 'pending') pending ??= r;
       if (r['status'] == 'rejected') rejected ??= r;
     }
-    return _StudentData(s, claimed, approved, goal, halaqa, pending, rejected, reports, m);
+    final plan = await db.from('study_plans').select().eq('student_id', id).maybeSingle();
+    final stars = await db.from('student_stars').select().eq('student_id', id).order('created_at', ascending: false).limit(30);
+    final att = await db
+        .from('attendance')
+        .select('session_date, status')
+        .eq('student_id', id)
+        .gte('session_date', ymd(now.subtract(const Duration(days: 30))))
+        .order('session_date', ascending: false);
+    return _StudentData(s, claimed, approved, goal, halaqa, pending, rejected, reports, m, plan, stars, att);
   }
 
   @override
@@ -196,7 +209,8 @@ class _StudentScreenState extends State<StudentScreen> {
                 segments: const [
                   ButtonSegment(value: 0, label: Text('الملخص')),
                   ButtonSegment(value: 1, label: Text('التقارير')),
-                  ButtonSegment(value: 2, label: Text('خطة الحفظ')),
+                  ButtonSegment(value: 2, label: Text('الخطة')),
+                  ButtonSegment(value: 3, label: Text('التسميع')),
                 ],
                 selected: {tab},
                 onSelectionChanged: (x) => setState(() => tab = x.first),
@@ -204,6 +218,10 @@ class _StudentScreenState extends State<StudentScreen> {
               if (tab == 0) ..._summary(context, d, reload),
               if (tab == 1) ..._reports(d),
               if (tab == 2) ..._plan(d),
+              if (tab == 3) ...[
+                RecitationsCard(student: s),
+                StarsCard(d.stars),
+              ],
             ]);
           },
         ),
@@ -223,6 +241,7 @@ class _StudentScreenState extends State<StudentScreen> {
           ]),
         ),
       ),
+      if (s['halaqa_id'] != null) AttendanceStrip(d.attendance),
       if (d.goal != null)
         Card(
           child: Padding(
@@ -310,6 +329,22 @@ class _StudentScreenState extends State<StudentScreen> {
       ];
 
   List<Widget> _plan(_StudentData d) => [
+        if (d.s['halaqa_id'] != null) PlanCard(plan: d.plan, approved: d.approved),
+        if (d.approved.isNotEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Text('خريطة الأجزاء', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                const SizedBox(height: 8),
+                JuzGrid(d.approved),
+                if (khatmEstimate(asDouble(d.s['approved_juz']), d.reports, d.plan) case final k?) ...[
+                  const SizedBox(height: 10),
+                  Note(k),
+                ],
+              ]),
+            ),
+          ),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),

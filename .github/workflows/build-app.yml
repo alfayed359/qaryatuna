@@ -31,6 +31,11 @@ jobs:
           sed -i 's/android:label="qaryatuna"/android:label="القرآن يحفظ قريتنا"/' android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.INTERNET' android/app/src/main/AndroidManifest.xml || \
             sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+          # Microphone for recorded recitations
+          grep -q 'android.permission.RECORD_AUDIO' android/app/src/main/AndroidManifest.xml || \
+            sed -i 's#<application#<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+          grep -q NSMicrophoneUsageDescription ios/Runner/Info.plist || \
+            sed -i 's#^</dict>$#\t<key>NSMicrophoneUsageDescription</key>\n\t<string>لتسجيل تسميع الطالب</string>\n</dict>#' ios/Runner/Info.plist
       - run: flutter pub get
       - name: Analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings

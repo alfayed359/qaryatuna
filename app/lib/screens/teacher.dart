@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/api.dart';
 import '../data/quran.dart';
 import '../ui/widgets.dart';
+import 'progress.dart';
 import 'guardian.dart';
 
 class _TeacherData {
@@ -76,7 +77,13 @@ class TeacherHome extends StatelessWidget {
                   onTap: d.students.isEmpty
                       ? null
                       : () => open(WeeklyReportScreen(students: d.students, initial: (due.isEmpty ? d.students : due).first))),
+              NavTile('تسجيل الحضور',
+                  icon: Icons.how_to_reg_outlined,
+                  subtitle: 'ولي أمر الغائب يصله إشعار فوراً',
+                  onTap: d.students.isEmpty ? null : () => open(AttendanceScreen(students: d.students))),
               NavTile('موعد ومكان الحلقة', icon: Icons.schedule, onTap: () => open(HalaqaScheduleScreen(halaqa: h))),
+              NavTile('لوحة الشرف', icon: Icons.emoji_events_outlined,
+                  onTap: () => open(HonorBoardScreen(village: asInt(h['village_id'])))),
             ],
             NavTile('طلاب في انتظار التقييم (${d.awaiting})',
                 icon: Icons.fact_check_outlined, onTap: () => open(AwaitingAssessmentScreen(scope: d.scope))),
@@ -141,10 +148,11 @@ class TeacherStudentScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(asStr(student['full_name']))),
-        body: Loader<(List<AyahRange>, List<Rec>)>(
+        body: Loader<(List<AyahRange>, List<Rec>, Rec?)>(
           load: () async => (
             await studentRanges(asStr(student['id']), 'approved'),
-            await db.from('weekly_reports').select().eq('student_id', student['id']).order('week_start', ascending: false).limit(6),
+            await db.from('weekly_reports').select().eq('student_id', student['id']).order('week_start', ascending: false).limit(8),
+            await db.from('study_plans').select().eq('student_id', student['id']).maybeSingle(),
           ),
           builder: (context, d, reload) => Body([
             Card(
@@ -157,6 +165,28 @@ class TeacherStudentScreen extends StatelessWidget {
                 ]),
               ),
             ),
+            PlanCard(
+              plan: d.$3,
+              approved: d.$1,
+              onEdit: () async {
+                await Navigator.push(
+                    context, MaterialPageRoute(builder: (_) => StudyPlanScreen(student: student, plan: d.$3)));
+                reload();
+              },
+            ),
+            if (d.$1.isNotEmpty)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    JuzGrid(d.$1),
+                    if (khatmEstimate(asDouble(student['approved_juz']), d.$2, d.$3) case final k?) ...[
+                      const SizedBox(height: 10),
+                      Text(k, style: const TextStyle(color: Colors.black54)),
+                    ],
+                  ]),
+                ),
+              ),
             const SizedBox(height: 12),
             FilledButton(
               onPressed: () async {
@@ -167,6 +197,12 @@ class TeacherStudentScreen extends StatelessWidget {
               child: const Text('إضافة تقرير أسبوعي'),
             ),
             const SizedBox(height: 10),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.star_outline),
+              label: const Text('إعطاء نجوم'),
+              onPressed: () => giveStars(context, student),
+            ),
+            const SizedBox(height: 10),
             OutlinedButton(
               onPressed: () async {
                 await Navigator.push(context, MaterialPageRoute(builder: (_) => AssessScreen(student: student, scope: scope)));
@@ -174,9 +210,10 @@ class TeacherStudentScreen extends StatelessWidget {
               },
               child: const Text('تقييم / اعتماد حفظ'),
             ),
+            RecitationsCard(student: student),
             const Section('آخر التقارير'),
             if (d.$2.isEmpty) const Empty('لا توجد تقارير'),
-            for (final r in d.$2) ReportCard(r),
+            for (final r in d.$2.take(6)) ReportCard(r),
           ]),
         ),
       );
@@ -332,6 +369,32 @@ class _WeeklyReportScreenState extends State<WeeklyReportScreen> {
     super.initState();
     final m = AppSession.instance.mastery;
     mastery = m.length > 1 ? asInt(m[1]['id']) : (m.isNotEmpty ? asInt(m.first['id']) : null);
+    prefill();
+  }
+
+  /// Attendance counts from the daily register, and the week's portions from the plan.
+  Future<void> prefill() async {
+    final id = studentId;
+    final att = await db
+        .from('attendance')
+        .select('status')
+        .eq('student_id', id)
+        .gte('session_date', ymd(week))
+        .lte('session_date', ymd(week.add(const Duration(days: 6))));
+    final plan = await db.from('study_plans').select().eq('student_id', id).maybeSingle();
+    final approved = plan == null ? <AyahRange>[] : await studentRanges(id, 'approved');
+    if (!mounted || id != studentId) return;
+    setState(() {
+      if (att.isNotEmpty) {
+        sessions = att.length > 7 ? 7 : att.length;
+        attendance = att.where((r) => r['status'] == 'present').length;
+      }
+      if (plan != null) {
+        final (f, r) = planForWeek(plan, approved, week);
+        if (newR.isEmpty && f != null) newR = [f];
+        if (revR.isEmpty && r != null) revR = [r];
+      }
+    });
   }
 
   Future<void> save() async {
@@ -365,6 +428,7 @@ class _WeeklyReportScreenState extends State<WeeklyReportScreen> {
         next.clear();
         attendance = sessions;
       });
+      prefill();
     } else {
       Navigator.pop(context);
     }
@@ -385,7 +449,14 @@ class _WeeklyReportScreenState extends State<WeeklyReportScreen> {
               for (final s in widget.students)
                 DropdownMenuItem(value: asStr(s['id']), child: Text(asStr(s['full_name'])))
             ],
-            onChanged: (v) => setState(() => studentId = v ?? studentId),
+            onChanged: (v) {
+              setState(() {
+                studentId = v ?? studentId;
+                newR = [];
+                revR = [];
+              });
+              prefill();
+            },
           ),
           const SizedBox(height: 12),
           Row(children: [
@@ -408,6 +479,8 @@ class _WeeklyReportScreenState extends State<WeeklyReportScreen> {
               ),
             ),
           ]),
+          const Text('الحضور والمقاطع مملوءة من سجل الحضور وخطة الطالب، ويمكنك تعديلها.',
+              style: TextStyle(color: Colors.black54, fontSize: 13)),
           const Section('الحفظ الجديد'),
           RangeEditor(single: true, ranges: newR, onChanged: (r) => setState(() => newR = r)),
           const Section('المراجعة'),

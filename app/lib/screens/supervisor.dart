@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../data/api.dart';
 import '../data/quran.dart';
 import '../ui/widgets.dart';
+import 'progress.dart';
 import 'guardian.dart';
 import 'place.dart';
 
@@ -33,6 +34,10 @@ class SupervisorHome extends StatelessWidget {
                 icon: Icons.how_to_reg_outlined,
                 trailing: asInt(d['pending_requests']) > 0 ? Tag.warn('${d['pending_requests']}') : Tag('0'),
                 onTap: () => open(const RequestsScreen())),
+            NavTile('طلاب يحتاجون متابعة',
+                icon: Icons.warning_amber_outlined,
+                trailing: asInt(d['open_alerts']) > 0 ? Tag.bad('${d['open_alerts']}') : Tag('0'),
+                onTap: () => open(const AlertsScreen())),
             NavTile('طلبات المحفّظين واختباراتهم',
                 icon: Icons.record_voice_over_outlined,
                 trailing: asInt(d['pending_applications']) > 0 ? Tag.warn('${d['pending_applications']}') : Tag('0'),
@@ -57,6 +62,8 @@ class SupervisorHome extends StatelessWidget {
                 ]),
               ),
             ),
+            NavTile('لوحة الشرف', icon: Icons.emoji_events_outlined,
+                onTap: () => open(HonorBoardScreen(village: AppSession.instance.currentVillage!))),
             if (AppSession.instance.isMainHere)
               NavTile('إدارة القرية: المناطق والمشرفون', icon: Icons.manage_accounts_outlined, onTap: () => open(const VillageManageScreen())),
           ]);

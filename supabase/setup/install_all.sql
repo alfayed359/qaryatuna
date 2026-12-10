@@ -12,6 +12,7 @@ alter default privileges in schema public grant all on functions to postgres, se
 
 
 
+
 -- ═══════ 20261201000100_schema.sql ═══════
 -- القرآن يحفظ قريتنا — Database schema (Supabase / PostgreSQL 15+)
 -- Spec: Master Specification v0.2
@@ -1075,11 +1076,11 @@ begin
   returning id into rid;
   select * into s from students where id = p_student;
   perform notify(s.guardian_id, 'weekly_report', 'تقرير أسبوعي جديد لـ' || s.full_name, null, jsonb_build_object('student_id', s.id, 'report_id', rid));
+  perform check_student_alerts(s.id);   -- defined in the attendance migration
   return rid;
 end $$;
 
 -- ── Registration on behalf of a guardian without a smartphone ──
--- p_children: [{"name": "...", "gender": "m", "birth_year": 2016, "claimed": [{"f":1,"t":7}]}]
 -- p_children: [{"name": "...", "gender": "m", "birth_year": 2016, "claimed": [{"f":1,"t":7}]}]
 create or replace function public.register_on_behalf(p_full_name text, p_phone text, p_gender char, p_village int, p_area int, p_children jsonb)
 returns uuid language plpgsql security definer set search_path = public as $$
@@ -1185,6 +1186,7 @@ begin
                        from weekly_reports r join halaqas h on h.id = r.halaqa_id
                        where h.village_id = p_village and r.week_start >= current_date - 28),
     'week_start', wk,
+    'open_alerts', (select count(*) from student_alerts a where a.resolved_at is null and student_place(a.student_id) = p_village),
     'missing_reports', (select coalesce(jsonb_agg(x), '[]') from (
         select t.full_name as teacher, h.name as halaqa, count(*) as students
         from halaqa_students hs join halaqas h on h.id = hs.halaqa_id join profiles t on t.id = h.teacher_id
@@ -1522,6 +1524,331 @@ from villages v join markazes m on m.id = v.markaz_id join governorates g on g.i
 revoke all on public.student_overview, public.halaqa_overview from anon;
 grant select on public.student_overview, public.halaqa_overview, public.village_directory to authenticated;
 grant select on public.village_directory to anon;
+
+-- ═══════ 20261201000600_attendance_alerts.sql ═══════
+-- القرآن يحفظ قريتنا — daily attendance (guardian told at once about an absence)
+-- and alerts to the village supervisor about a student who is struggling.
+
+create table public.attendance (
+  id uuid primary key default gen_random_uuid(),
+  halaqa_id uuid not null references public.halaqas(id),
+  student_id uuid not null references public.students(id) on delete cascade,
+  session_date date not null,
+  status text not null check (status in ('present','absent','excused')),
+  recorded_by uuid references public.profiles(id),
+  recorded_at timestamptz not null default now(),
+  unique (student_id, session_date)
+);
+create index on public.attendance (halaqa_id, session_date);
+
+create table public.student_alerts (
+  id bigserial primary key,
+  student_id uuid not null references public.students(id) on delete cascade,
+  kind text not null check (kind in ('absences','weak_mastery','no_progress')),
+  detail text not null,
+  created_at timestamptz not null default now(),
+  resolved_at timestamptz,
+  resolved_by uuid references public.profiles(id)
+);
+create unique index student_alerts_open on public.student_alerts (student_id, kind) where resolved_at is null;
+
+-- Village of the student's current halaqa, else his own village.
+create or replace function public.student_place(p_student uuid) returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce((select h.village_id from halaqa_students hs join halaqas h on h.id = hs.halaqa_id
+                   where hs.student_id = p_student and hs.left_at is null),
+                  (select village_id from students where id = p_student))
+$$;
+
+create or replace function public.raise_alert(p_student uuid, p_kind text, p_detail text) returns void
+language plpgsql security definer set search_path = public as $$
+declare nm text;
+begin
+  if exists (select 1 from student_alerts where student_id = p_student and kind = p_kind and resolved_at is null) then return; end if;
+  insert into student_alerts (student_id, kind, detail) values (p_student, p_kind, p_detail);
+  select full_name into nm from students where id = p_student;
+  perform notify_supervisors(student_place(p_student), 'decide_requests', 'student_alert',
+                             'تنبيه: ' || nm, p_detail, jsonb_build_object('student_id', p_student));
+end $$;
+
+create or replace function public.clear_alert(p_student uuid, p_kind text) returns void
+language sql security definer set search_path = public as $$
+  update student_alerts set resolved_at = now() where student_id = p_student and kind = p_kind and resolved_at is null
+$$;
+
+-- Re-checks the three warning signs after each attendance entry and weekly report.
+create or replace function public.check_student_alerts(p_student uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare last_att text[]; last_rank int[]; last_new boolean[]; worst int;
+begin
+  select array_agg(status order by session_date desc) into last_att
+  from (select status, session_date from attendance where student_id = p_student order by session_date desc limit 3) x;
+  if coalesce(array_length(last_att, 1), 0) = 3 and last_att = array['absent','absent','absent'] then
+    perform raise_alert(p_student, 'absences', 'غاب 3 مرات متتالية');
+  elsif last_att[1] = 'present' then
+    perform clear_alert(p_student, 'absences');
+  end if;
+
+  select max(rank) into worst from mastery_levels;
+  select array_agg(m.rank order by r.week_start desc), array_agg(r.new_from is not null order by r.week_start desc)
+  into last_rank, last_new
+  from (select * from weekly_reports where student_id = p_student order by week_start desc limit 4) r
+  left join mastery_levels m on m.id = r.mastery_level_id;
+  if coalesce(array_length(last_rank, 1), 0) >= 3 and last_rank[1] = worst and last_rank[2] = worst and last_rank[3] = worst then
+    perform raise_alert(p_student, 'weak_mastery', 'الإتقان «يحتاج مراجعة» 3 أسابيع متتالية');
+  elsif last_rank[1] < worst then
+    perform clear_alert(p_student, 'weak_mastery');
+  end if;
+  if coalesce(array_length(last_new, 1), 0) = 4 and not (true = any(last_new)) then
+    perform raise_alert(p_student, 'no_progress', 'لا يوجد حفظ جديد منذ 4 أسابيع');
+  elsif last_new[1] then
+    perform clear_alert(p_student, 'no_progress');
+  end if;
+end $$;
+
+-- Teacher records one session: everyone in his halaqa is present except the listed students.
+create or replace function public.record_attendance(p_date date, p_absent uuid[] default '{}', p_excused uuid[] default '{}')
+returns int language plpgsql security definer set search_path = public as $$
+declare h halaqas; st record; new_status text; old_status text; n int := 0;
+begin
+  select * into h from halaqas where teacher_id = me() and status = 'active';
+  if h.id is null then raise exception 'ليس لديك حلقة'; end if;
+  if p_date > current_date then raise exception 'لا يمكن تسجيل حضور يوم لم يأتِ بعد'; end if;
+  if p_date < current_date - 14 then raise exception 'يمكن تسجيل الحضور لآخر أسبوعين فقط'; end if;
+  for st in select s.id, s.full_name, s.guardian_id from halaqa_students hs join students s on s.id = hs.student_id
+            where hs.halaqa_id = h.id and hs.left_at is null loop
+    new_status := case when st.id = any(p_absent) then 'absent' when st.id = any(p_excused) then 'excused' else 'present' end;
+    select status into old_status from attendance where student_id = st.id and session_date = p_date;
+    insert into attendance (halaqa_id, student_id, session_date, status, recorded_by)
+    values (h.id, st.id, p_date, new_status, me())
+    on conflict (student_id, session_date) do update set status = excluded.status, recorded_by = me(), recorded_at = now();
+    if new_status = 'absent' and old_status is distinct from 'absent' then
+      perform notify(st.guardian_id, 'absence', 'غياب ' || st.full_name || ' عن الحلقة',
+                     h.name || ' • ' || to_char(p_date, 'YYYY-MM-DD'), jsonb_build_object('student_id', st.id));
+    end if;
+    perform check_student_alerts(st.id);
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
+create or replace function public.resolve_alert(p_alert bigint) returns void
+language plpgsql security definer set search_path = public as $$
+declare a student_alerts;
+begin
+  select * into a from student_alerts where id = p_alert;
+  if a.id is null or not supervises(student_place(a.student_id)) then raise exception 'غير مسموح'; end if;
+  update student_alerts set resolved_at = now(), resolved_by = me() where id = a.id;
+end $$;
+
+alter table public.attendance enable row level security;
+alter table public.student_alerts enable row level security;
+revoke all on public.attendance, public.student_alerts from anon, authenticated;
+grant select on public.attendance, public.student_alerts to authenticated;
+create policy visible on public.attendance for select to authenticated
+  using (can_see_student(student_id) or exists (select 1 from halaqas h where h.id = halaqa_id and h.teacher_id = me()));
+create policy supervisors on public.student_alerts for select to authenticated
+  using (supervises(student_place(student_id)) or is_teacher_of(student_id));
+revoke all on sequence public.student_alerts_id_seq from anon, authenticated;
+
+revoke execute on function public.student_place(uuid), public.raise_alert(uuid, text, text), public.clear_alert(uuid, text),
+  public.check_student_alerts(uuid), public.record_attendance(date, uuid[], uuid[]), public.resolve_alert(bigint) from public, anon;
+grant execute on function public.record_attendance(date, uuid[], uuid[]), public.resolve_alert(bigint), public.student_place(uuid)
+  to authenticated;
+grant execute on all functions in schema public to service_role;
+
+-- ═══════ 20261201000700_motivation_plans_audio.sql ═══════
+-- القرآن يحفظ قريتنا — stars and honor board, weekly study plan, recorded recitations.
+
+-- ── Stars (teacher → student) ──
+create table public.student_stars (
+  id bigserial primary key,
+  student_id uuid not null references public.students(id) on delete cascade,
+  stars smallint not null check (stars between 1 and 3),
+  reason text not null check (length(trim(reason)) between 2 and 120),
+  given_by uuid not null references public.profiles(id),
+  created_at timestamptz not null default now()
+);
+create index on public.student_stars (student_id, created_at);
+
+create or replace function public.give_stars(p_student uuid, p_stars smallint, p_reason text) returns void
+language plpgsql security definer set search_path = public as $$
+declare s students;
+begin
+  if not is_teacher_of(p_student) then raise exception 'النجوم يعطيها محفّظ الطالب'; end if;
+  if (select coalesce(sum(stars), 0) from student_stars
+      where student_id = p_student and given_by = me() and created_at::date = current_date) + p_stars > 3 then
+    raise exception 'الحد 3 نجوم للطالب في اليوم';
+  end if;
+  insert into student_stars (student_id, stars, reason, given_by) values (p_student, p_stars, trim(p_reason), me());
+  select * into s from students where id = p_student;
+  perform notify(s.guardian_id, 'stars', repeat('⭐', p_stars) || ' لـ' || s.full_name, trim(p_reason), jsonb_build_object('student_id', s.id));
+end $$;
+
+-- Points this month: each star = 3, each session attended = 1, every 10 new ayahs = 1.
+create or replace function public.student_points(p_student uuid, p_month date) returns int
+language sql stable security definer set search_path = public as $$
+  select (select coalesce(sum(stars), 0) * 3 from student_stars
+          where student_id = p_student and date_trunc('month', created_at) = date_trunc('month', p_month))::int
+       + (select count(*) from attendance
+          where student_id = p_student and status = 'present' and date_trunc('month', session_date) = date_trunc('month', p_month))::int
+       + (select coalesce(sum(new_to - new_from + 1), 0) / 10 from weekly_reports
+          where student_id = p_student and date_trunc('month', week_start) = date_trunc('month', p_month))::int
+$$;
+
+-- Who may see a village's board: its people, its supervisors, and teachers of its markaz.
+create or replace function public.can_see_village(p_village int) returns boolean
+language sql stable security definer set search_path = public as $$
+  select supervises(p_village)
+      or exists (select 1 from profiles where id = me() and village_id = p_village)
+      or exists (select 1 from students where village_id = p_village and (guardian_id = me() or self_profile_id = me()))
+      or (has_role('teacher') and markaz_of(p_village) in (select teacher_markazes(me())))
+$$;
+
+-- Top 10 of the month in a village. Only first name and halaqa are shown.
+create or replace function public.honor_board(p_village int, p_month date default current_date)
+returns table (rank int, student_name text, gender char, halaqa text, points int)
+language sql stable security definer set search_path = public as $$
+  select (row_number() over (order by x.points desc, x.name))::int, x.name, x.gender, x.halaqa, x.points
+  from (select split_part(s.full_name, ' ', 1) || coalesce(' ' || nullif(split_part(s.full_name, ' ', 2), ''), '') as name,
+               s.gender, h.name as halaqa, student_points(s.id, p_month) as points
+        from students s
+        join halaqa_students hs on hs.student_id = s.id and hs.left_at is null
+        join halaqas h on h.id = hs.halaqa_id
+        where h.village_id = p_village and s.status = 'active') x
+  where can_see_village(p_village) and x.points > 0
+  order by 1 limit 10
+$$;
+
+-- Villages of one markaz compared: average points per active student this month.
+create or replace function public.villages_board(p_village int, p_month date default current_date)
+returns table (village text, students int, avg_points numeric, is_mine boolean)
+language sql stable security definer set search_path = public as $$
+  select v.name, count(s.id)::int, round(avg(student_points(s.id, p_month)), 1), v.id = p_village
+  from villages v
+  join halaqas h on h.village_id = v.id
+  join halaqa_students hs on hs.halaqa_id = h.id and hs.left_at is null
+  join students s on s.id = hs.student_id and s.status = 'active'
+  where v.markaz_id = markaz_of(p_village) and can_see_village(p_village)
+  group by v.id, v.name
+  order by 3 desc nulls last
+$$;
+
+-- ── Weekly study plan per student (set by his teacher) ──
+create table public.study_plans (
+  student_id uuid primary key references public.students(id) on delete cascade,
+  new_per_week smallint not null check (new_per_week between 1 and 600),        -- ayahs
+  revision_per_week smallint not null check (revision_per_week between 0 and 6236),
+  direction text not null default 'backward' check (direction in ('backward','forward')),  -- من الناس إلى البقرة أو العكس
+  set_by uuid not null references public.profiles(id),
+  updated_at timestamptz not null default now()
+);
+
+create or replace function public.set_study_plan(p_student uuid, p_new smallint, p_revision smallint, p_direction text)
+returns void language plpgsql security definer set search_path = public as $$
+declare s students;
+begin
+  if not is_teacher_of(p_student) then raise exception 'الخطة يضعها محفّظ الطالب'; end if;
+  insert into study_plans (student_id, new_per_week, revision_per_week, direction, set_by)
+  values (p_student, p_new, p_revision, p_direction, me())
+  on conflict (student_id) do update set new_per_week = excluded.new_per_week, revision_per_week = excluded.revision_per_week,
+    direction = excluded.direction, set_by = me(), updated_at = now();
+  select * into s from students where id = p_student;
+  perform notify(s.guardian_id, 'study_plan', 'خطة حفظ جديدة لـ' || s.full_name,
+                 'حفظ ' || p_new || ' آية ومراجعة ' || p_revision || ' آية أسبوعياً', jsonb_build_object('student_id', s.id));
+end $$;
+
+-- ── Recorded recitations (audio in Storage bucket "recitations", path <student_id>/<file>) ──
+create table public.recitations (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.students(id) on delete cascade,
+  storage_path text not null unique,
+  from_index smallint check (from_index between 1 and 6236),
+  to_index smallint check (to_index between 1 and 6236),
+  duration_sec int,
+  note text,
+  recorded_by uuid not null references public.profiles(id),
+  created_at timestamptz not null default now(),
+  check ((from_index is null) = (to_index is null) and (from_index is null or from_index <= to_index))
+);
+create index on public.recitations (student_id, created_at desc);
+
+-- Teacher records in the halaqa, or guardian records at home for the teacher to hear.
+create or replace function public.can_record_for(p_student uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select is_teacher_of(p_student)
+      or exists (select 1 from students where id = p_student and (guardian_id = me() or self_profile_id = me()))
+$$;
+
+create or replace function public.add_recitation(p_student uuid, p_path text, p_from smallint default null, p_to smallint default null,
+  p_duration int default null, p_note text default null) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare rid uuid; s students; t uuid;
+begin
+  if not can_record_for(p_student) then raise exception 'غير مسموح'; end if;
+  if split_part(p_path, '/', 1) <> p_student::text then raise exception 'مسار الملف غير صحيح'; end if;
+  insert into recitations (student_id, storage_path, from_index, to_index, duration_sec, note, recorded_by)
+  values (p_student, p_path, p_from, p_to, p_duration, nullif(trim(p_note), ''), me()) returning id into rid;
+  select * into s from students where id = p_student;
+  if is_teacher_of(p_student) then
+    perform notify(s.guardian_id, 'recitation', 'تسجيل تسميع جديد لـ' || s.full_name, 'اسمعه من ملف الطالب', jsonb_build_object('student_id', s.id));
+  else
+    select h.teacher_id into t from halaqa_students hs join halaqas h on h.id = hs.halaqa_id
+    where hs.student_id = p_student and hs.left_at is null;
+    if t is not null then
+      perform notify(t, 'recitation', s.full_name || ' أرسل تسميعاً من البيت', 'اسمعه من ملف الطالب', jsonb_build_object('student_id', s.id));
+    end if;
+  end if;
+  return rid;
+end $$;
+
+create or replace function public.delete_recitation(p_id uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare r recitations;
+begin
+  select * into r from recitations where id = p_id;
+  if r.id is null or r.recorded_by <> me() then raise exception 'يحذف التسجيل من سجّله فقط'; end if;
+  delete from recitations where id = p_id;
+  return r.storage_path;   -- the app then removes the file
+end $$;
+
+-- ── Security ──
+alter table public.student_stars enable row level security;
+alter table public.study_plans enable row level security;
+alter table public.recitations enable row level security;
+revoke all on public.student_stars, public.study_plans, public.recitations from anon, authenticated;
+grant select on public.student_stars, public.study_plans, public.recitations to authenticated;
+revoke all on sequence public.student_stars_id_seq from anon, authenticated;
+create policy visible on public.student_stars for select to authenticated using (can_see_student(student_id));
+create policy visible on public.study_plans for select to authenticated using (can_see_student(student_id));
+create policy visible on public.recitations for select to authenticated using (can_see_student(student_id));
+
+revoke execute on function public.give_stars(uuid, smallint, text), public.student_points(uuid, date), public.can_see_village(int),
+  public.honor_board(int, date), public.villages_board(int, date), public.set_study_plan(uuid, smallint, smallint, text),
+  public.can_record_for(uuid), public.add_recitation(uuid, text, smallint, smallint, int, text), public.delete_recitation(uuid)
+  from public, anon;
+grant execute on function public.give_stars(uuid, smallint, text), public.honor_board(int, date), public.villages_board(int, date),
+  public.set_study_plan(uuid, smallint, smallint, text), public.can_record_for(uuid),
+  public.add_recitation(uuid, text, smallint, smallint, int, text), public.delete_recitation(uuid), public.student_points(uuid, date)
+  to authenticated;
+grant execute on all functions in schema public to service_role;
+
+-- ═══════ setup/storage.sql ═══════
+-- Storage for recorded recitations. Runs after the public schema (it uses its functions).
+-- Files: bucket "recitations", path <student_id>/<file>. Private: read through signed links only.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('recitations', 'recitations', false, 10485760, array['audio/mp4','audio/m4a','audio/aac','audio/webm','audio/ogg','audio/mpeg'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists recitations_read on storage.objects;
+drop policy if exists recitations_upload on storage.objects;
+drop policy if exists recitations_delete on storage.objects;
+create policy recitations_read on storage.objects for select to authenticated
+  using (bucket_id = 'recitations' and public.can_see_student(((storage.foldername(name))[1])::uuid));
+create policy recitations_upload on storage.objects for insert to authenticated
+  with check (bucket_id = 'recitations' and public.can_record_for(((storage.foldername(name))[1])::uuid));
+create policy recitations_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'recitations' and owner_id = auth.uid()::text);
 
 select (select count(*) from public.quran_ayahs) as ayahs, (select count(*) from public.governorates) as governorates,
        (select count(*) from pg_tables t where schemaname = 'public' and not rowsecurity) as unprotected_tables;

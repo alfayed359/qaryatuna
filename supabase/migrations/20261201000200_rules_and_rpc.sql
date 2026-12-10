@@ -710,11 +710,11 @@ begin
   returning id into rid;
   select * into s from students where id = p_student;
   perform notify(s.guardian_id, 'weekly_report', 'تقرير أسبوعي جديد لـ' || s.full_name, null, jsonb_build_object('student_id', s.id, 'report_id', rid));
+  perform check_student_alerts(s.id);   -- defined in the attendance migration
   return rid;
 end $$;
 
 -- ── Registration on behalf of a guardian without a smartphone ──
--- p_children: [{"name": "...", "gender": "m", "birth_year": 2016, "claimed": [{"f":1,"t":7}]}]
 -- p_children: [{"name": "...", "gender": "m", "birth_year": 2016, "claimed": [{"f":1,"t":7}]}]
 create or replace function public.register_on_behalf(p_full_name text, p_phone text, p_gender char, p_village int, p_area int, p_children jsonb)
 returns uuid language plpgsql security definer set search_path = public as $$
@@ -820,6 +820,7 @@ begin
                        from weekly_reports r join halaqas h on h.id = r.halaqa_id
                        where h.village_id = p_village and r.week_start >= current_date - 28),
     'week_start', wk,
+    'open_alerts', (select count(*) from student_alerts a where a.resolved_at is null and student_place(a.student_id) = p_village),
     'missing_reports', (select coalesce(jsonb_agg(x), '[]') from (
         select t.full_name as teacher, h.name as halaqa, count(*) as students
         from halaqa_students hs join halaqas h on h.id = hs.halaqa_id join profiles t on t.id = h.teacher_id

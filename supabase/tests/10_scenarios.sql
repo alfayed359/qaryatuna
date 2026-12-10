@@ -205,6 +205,70 @@ select pg_temp.check((select count(*) from audit_logs) > 20, 'audit log recorded
 reset role;
 
 
+-- ── Daily attendance: guardian told about each absence; 3 in a row alerts the supervisor ──
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false); set role authenticated;
+select pg_temp.check(record_attendance(current_date - 2, array[:'omar']::uuid[]) = 10, 'attendance saved for the 10 students');
+select record_attendance(current_date - 1, array[:'omar']::uuid[]);
+select record_attendance(current_date, array[:'omar']::uuid[]);
+select record_attendance(current_date, array[:'omar']::uuid[]);   -- saved twice: no second message
+select pg_temp.expect_error('select record_attendance(current_date + 1)', 'لم يأتِ بعد');
+select pg_temp.expect_error('select record_attendance(current_date - 30)', 'آخر أسبوعين');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false); set role authenticated;
+select pg_temp.check((select count(*) from notifications where type = 'absence') = 3, 'guardian told about each of the 3 absences once');
+select pg_temp.check((select count(*) from attendance where student_id = :'omar') = 3, 'guardian sees the attendance record');
+select pg_temp.check((select count(*) from student_alerts) = 0, 'guardian does not see supervisor alerts');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a1',false); set role authenticated;
+select pg_temp.check((select kind from student_alerts where student_id = :'omar' and resolved_at is null) = 'absences', 'supervisor alerted after 3 absences');
+select pg_temp.check((supervisor_dashboard(:v1)->>'open_alerts')::int = 1, 'dashboard counts the alert');
+select pg_temp.check((select count(*) from notifications where type = 'student_alert') = 1, 'supervisor notified once');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a3',false); set role authenticated;
+select pg_temp.check((select count(*) from student_alerts) = 0, 'other village supervisor does not see it');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false); set role authenticated;
+select record_attendance(current_date);   -- came back
+select pg_temp.check((select count(*) from student_alerts where resolved_at is null) = 0, 'alert closed when he attends again');
+-- three weak weeks in a row
+select submit_weekly_report(:'omar', '2026-12-05', 3::smallint, 3::smallint, null, null, null, null, 4::smallint);
+select submit_weekly_report(:'omar', '2026-12-12', 3::smallint, 3::smallint, null, null, null, null, 4::smallint);
+select pg_temp.check((select count(*) from student_alerts where resolved_at is null) = 0, 'two weak weeks: no alert yet');
+select submit_weekly_report(:'omar', '2026-12-19', 3::smallint, 3::smallint, null, null, null, null, 4::smallint);
+select pg_temp.check((select kind from student_alerts where resolved_at is null) = 'weak_mastery', 'three weak weeks: alert');
+select submit_weekly_report(:'omar', '2026-12-26', 3::smallint, 3::smallint, null, null, null, null, 4::smallint);
+select pg_temp.check((select count(*) from student_alerts where resolved_at is null and kind = 'no_progress') = 1, 'four weeks without new memorization: alert');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a1',false); set role authenticated;
+select resolve_alert((select id from student_alerts where kind = 'weak_mastery' and resolved_at is null));
+select pg_temp.check((select count(*) from student_alerts where resolved_at is null) = 1, 'supervisor closed one alert');
+reset role;
+
+-- ── Stars, honor board, study plan, recitations ──
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false); set role authenticated;
+select give_stars(:'omar', 2::smallint, 'حفظ متقن لسورة النبأ');
+select pg_temp.expect_error(format('select give_stars(%L, 2::smallint, ''مرة أخرى'')', :'omar'), 'الحد 3 نجوم');
+select set_study_plan(:'omar', 15::smallint, 60::smallint, 'backward');
+select add_recitation(:'omar', :'omar' || '/a1.m4a', 5673::smallint, 5700::smallint, 45, 'تسميع الحلقة');
+select pg_temp.expect_error(format('select add_recitation(%L, %L)', :'omar', 'x/a2.m4a'), 'مسار الملف');
+select pg_temp.expect_error(format('select give_stars(%L, 1::smallint, ''ممتازة'')', :'farah'), 'محفّظ الطالب');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false); set role authenticated;
+select pg_temp.check((select points from honor_board(:v1) where student_name = 'عمر محمد') >= 6, 'omar on the honor board (2 stars = 6 points + attendance)');
+select pg_temp.check((select count(*) from villages_board(:v1)) = 2, 'markaz board compares the 2 villages with halaqas');
+select pg_temp.check((select new_per_week from study_plans where student_id = :'omar') = 15, 'guardian sees the study plan');
+select pg_temp.check((select count(*) from recitations) = 1, 'guardian sees the recitation');
+select pg_temp.check((select count(*) from notifications where type in ('stars','study_plan','recitation')) = 3, 'guardian told about stars, plan, recording');
+select add_recitation(:'omar', :'omar' || '/home1.webm', null, null, 30, 'من البيت');
+select pg_temp.expect_error(format('select set_study_plan(%L, 5::smallint, 5::smallint, ''forward'')', :'omar'), 'محفّظ الطالب');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a3',false); set role authenticated;
+select pg_temp.check((select count(*) from honor_board(:v1)) = 0, 'other markaz supervisor cannot see this board');
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b1',false); set role authenticated;
+select pg_temp.check((select count(*) from notifications where type = 'recitation') = 1, 'teacher told about the home recording');
+reset role;
+
 -- ── Views respect visibility ──
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false); set role authenticated;
 select pg_temp.check((select count(*) from student_overview) = 12, 'guardian overview shows his 12 students (2 + 10 test)');
