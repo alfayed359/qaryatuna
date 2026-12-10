@@ -1,0 +1,51 @@
+# Publishes the web version of the app to GitHub Pages on every push to main.
+# Link: https://alfayed359.github.io/qaryatuna/
+name: Deploy web app
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate web folder
+        run: |
+          flutter create --platforms=web --org com.qaryatuna --project-name qaryatuna .
+          sed -i 's#<title>.*</title>#<title>القرآن يحفظ قريتنا</title>#' web/index.html
+          sed -i 's#<html>#<html lang="ar" dir="rtl">#' web/index.html
+          python3 - <<'PY'
+          import json
+          p='web/manifest.json'; m=json.load(open(p))
+          m.update(name='القرآن يحفظ قريتنا', short_name='قريتنا', description='تحفيظ القرآن الكريم ومتابعة الحلقات',
+                   background_color='#1f6b3a', theme_color='#1f6b3a', lang='ar', dir='rtl')
+          json.dump(m, open(p,'w'), ensure_ascii=False, indent=2)
+          PY
+      - run: flutter pub get
+      - run: flutter build web --release --base-href /qaryatuna/
+      - name: Single-page app fallback
+        run: cp build/web/index.html build/web/404.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: app/build/web
+      - id: deployment
+        uses: actions/deploy-pages@v4
