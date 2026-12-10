@@ -45,13 +45,13 @@ jobs:
       - name: Test
         run: flutter test
       - name: Build Android APK
-        run: flutter build apk --release --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+        run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: qaryatuna-android
           path: app/build/app/outputs/flutter-apk/app-release.apk
       - name: Build web
-        run: flutter build web --release --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+        run: flutter build web --release
       - uses: actions/upload-artifact@v4
         with:
           name: qaryatuna-web

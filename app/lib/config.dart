@@ -4,6 +4,7 @@
 class AppConfig {
   static const supabaseUrl = String.fromEnvironment('SUPABASE_URL',
       defaultValue: 'https://cjscgpqnbfohohilfeaw.supabase.co');
-  static const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+  static const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY',
+      defaultValue: 'sb_publishable_v0qHP0eZNaC79uhOnUcZrQ_a4rIaudb');
   static const appName = 'القرآن يحفظ قريتنا';
 }
