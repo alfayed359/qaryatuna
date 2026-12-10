@@ -145,7 +145,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
               decoration: const InputDecoration(hintText: '••••••'),
               onSubmitted: (_) => verify(),
             ),
-            TextButton(onPressed: busy ? null : () => send(sms: true), child: const Text('لم يصل؟ أرسل برسالة SMS')),
+            TextButton(onPressed: busy ? null : () => send(sms: true), child: const Text('لم يصل؟ أعد الإرسال')),
             TextButton(onPressed: () => setState(() => sent = false), child: const Text('تغيير الرقم')),
           ],
           if (err != null) Note(err!, error: true),
