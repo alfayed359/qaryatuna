@@ -1,0 +1,15 @@
+# Free Supabase projects are paused after about a week without activity.
+# This reads one row every day (10:17 Dubai time) so the database stays awake. Read only.
+name: Keep database awake
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read one row
+        run: |
+          curl -fsS "https://cjscgpqnbfohohilfeaw.supabase.co/rest/v1/governorates?select=id&limit=1" \
+            -H "apikey: sb_publishable_v0qHP0eZNaC79uhOnUcZrQ_a4rIaudb" -o /dev/null -w "HTTP %{http_code}\n"
