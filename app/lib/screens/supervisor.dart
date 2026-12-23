@@ -479,7 +479,15 @@ class CreateHalaqaScreen extends StatefulWidget {
 class _CreateHalaqaScreenState extends State<CreateHalaqaScreen> {
   final name = TextEditingController();
   String? teacher;
-  String group = 'boys';
+  String group = 'kids';
+
+  /// Age bands that end before the female/male-teacher age (14 by default).
+  List<Rec> kidsBands(AppSession s) {
+    final limit = [asInt(s.settings['female_teacher_min_age'], 14), asInt(s.settings['male_teacher_min_age'], 14)]
+        .reduce((a, b) => a < b ? a : b);
+    return s.ageBands.where((b) => asInt(b['max_age']) < limit).toList();
+  }
+
   int? band, level, area;
   List<Rec> areas = [];
 
@@ -512,18 +520,32 @@ class _CreateHalaqaScreenState extends State<CreateHalaqaScreen> {
           const SizedBox(height: 12),
           TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم الحلقة', hintText: 'مثال: حلقة الفجر')),
           const SizedBox(height: 12),
-          SegmentedButton<String>(
-            segments: [for (final e in groupLabels.entries) ButtonSegment(value: e.key, label: Text(e.value))],
-            selected: {group},
-            onSelectionChanged: (x) => setState(() => group = x.first),
-          ),
+          const Text('الطلاب', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final e in groupLabels.entries)
+              ChoiceChip(
+                label: Text(e.value),
+                selected: group == e.key,
+                onSelected: (_) => setState(() {
+                  group = e.key;
+                  if (group == 'kids' && !kidsBands(s).any((b) => asInt(b['id']) == band)) band = null;
+                }),
+              ),
+          ]),
+          if (group == 'kids')
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Note('حلقة مختلطة للأولاد والبنات تحت 14 سنة، ويحفّظها محفّظ أو محفّظة.'),
+            ),
           const SizedBox(height: 12),
           for (final (label, list, value, assign) in [
-            ('الفئة العمرية', s.ageBands, band, (int? v) => band = v),
+            ('الفئة العمرية', group == 'kids' ? kidsBands(s) : s.ageBands, band, (int? v) => band = v),
             ('المستوى', s.levels, level, (int? v) => level = v),
             if (areas.isNotEmpty) ('المنطقة في القرية (اختياري)', areas, area, (int? v) => area = v),
           ]) ...[
             DropdownButtonFormField<int>(
+              key: ValueKey('$label$group'),
               initialValue: value,
               decoration: InputDecoration(labelText: label),
               items: [for (final x in list) DropdownMenuItem(value: asInt(x['id']), child: Text(asStr(x['name'])))],

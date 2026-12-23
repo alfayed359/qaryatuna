@@ -15,6 +15,7 @@ alter default privileges in schema public grant all on functions to postgres, se
 
 
 
+
 -- ═══════ 20261201000100_schema.sql ═══════
 -- القرآن يحفظ قريتنا — Database schema (Supabase / PostgreSQL 15+)
 -- Spec: Master Specification v0.2
@@ -263,7 +264,7 @@ create table public.halaqas (
   id uuid primary key default gen_random_uuid(),
   teacher_id uuid not null unique references public.profiles(id),   -- one halaqa per teacher
   name text not null,
-  student_group text not null check (student_group in ('boys','girls','men','women')),
+  student_group text not null check (student_group in ('boys','girls','men','women','kids')),  -- kids = boys and girls under 14
   age_band_id smallint not null references public.age_bands(id),
   level_id smallint not null references public.levels(id),
   village_id int not null references public.villages(id),   -- where the halaqa meets (teacher may live elsewhere)
@@ -505,7 +506,13 @@ begin
   if h.village_id <> s.village_id and markaz_of(h.village_id) is distinct from markaz_of(s.village_id) then
     e := array_append(e, 'الحلقة في مركز آخر، والمسموح حلقات قرية الطالب أو قرى نفس المركز');
   end if;
-  if student_group(s) <> h.student_group then e := array_append(e, 'الحلقة لفئة أخرى (بنين/بنات/رجال/سيدات)'); end if;
+  if h.student_group = 'kids' then
+    if age >= (select least(female_teacher_min_age, male_teacher_min_age) from settings) then
+      e := array_append(e, 'حلقات الأطفال (بنين وبنات) لمن هم أقل من ' || (select least(female_teacher_min_age, male_teacher_min_age) from settings) || ' سنة');
+    end if;
+  elsif student_group(s) <> h.student_group then
+    e := array_append(e, 'الحلقة لفئة أخرى (بنين/بنات/رجال/سيدات)');
+  end if;
   if not teacher_allowed_for(h.teacher_id, s.id) then
     e := array_append(e, 'قاعدة المحفّظ: هذا الطالب يحتاج ' || case s.gender when 'f' then 'محفّظة' else 'محفّظاً' end);
   end if;
@@ -955,6 +962,10 @@ begin
     raise exception 'المنطقة ليست في هذه القرية';
   end if;
   select gender into tg from profiles where id = p_teacher;
+  if p_group = 'kids' and (select max_age from age_bands where id = p_age_band)
+       >= (select least(female_teacher_min_age, male_teacher_min_age) from settings) then
+    raise exception 'الحلقة المختلطة (بنين وبنات) للفئات العمرية الأقل من 14 سنة فقط';
+  end if;
   if (p_group = 'women' and tg <> 'f') or (p_group = 'men' and tg <> 'm') then
     raise exception 'حلقات السيدات لمحفّظات وحلقات الرجال لمحفّظين';
   end if;

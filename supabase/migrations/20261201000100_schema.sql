@@ -245,7 +245,7 @@ create table public.halaqas (
   id uuid primary key default gen_random_uuid(),
   teacher_id uuid not null unique references public.profiles(id),   -- one halaqa per teacher
   name text not null,
-  student_group text not null check (student_group in ('boys','girls','men','women')),
+  student_group text not null check (student_group in ('boys','girls','men','women','kids')),  -- kids = boys and girls under 14
   age_band_id smallint not null references public.age_bands(id),
   level_id smallint not null references public.levels(id),
   village_id int not null references public.villages(id),   -- where the halaqa meets (teacher may live elsewhere)

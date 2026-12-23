@@ -44,7 +44,7 @@ const permissionLabels = {
   'register_on_behalf': 'التسجيل بالنيابة',
 };
 
-const groupLabels = {'boys': 'بنين', 'girls': 'بنات', 'men': 'رجال', 'women': 'سيدات'};
+const groupLabels = {'kids': 'أطفال (بنين وبنات)', 'boys': 'بنين', 'girls': 'بنات', 'men': 'رجال', 'women': 'سيدات'};
 
 const statusLabels = {
   'awaiting_assessment': 'انتظار تقييم',

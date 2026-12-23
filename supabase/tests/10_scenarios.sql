@@ -294,6 +294,26 @@ select end_online_session();
 select pg_temp.check((select count(*) from online_sessions where ended_at is null) = 0, 'teacher ended the session');
 reset role;
 
+-- ── Mixed halaqa for boys and girls under 14 ──
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a1',false); set role authenticated;
+select pg_temp.expect_error(format($$select create_halaqa('10000000-0000-0000-0000-0000000000b3','مختلطة','kids',3::smallint,1::smallint,%s)$$, :v1), 'أقل من 14');
+reset role;
+insert into profiles (id, auth_user_id, full_name, phone, gender, village_id) values
+ ('10000000-0000-0000-0000-0000000000b4', null, 'أ. منى', '+201066660000', 'f', :v1);
+insert into user_roles values ('10000000-0000-0000-0000-0000000000b4','teacher',null,now());
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a1',false); set role authenticated;
+select create_halaqa('10000000-0000-0000-0000-0000000000b4','البراعم','kids',1::smallint,1::smallint,:v1) as h_kids \gset
+reset role;
+insert into students (id, student_type, guardian_id, full_name, gender, birth_year, village_id, status) values
+ ('20000000-0000-0000-0000-0000000000a1','child','10000000-0000-0000-0000-0000000000b4','ليلى','f',extract(year from current_date)::int-7,:v1,'assessed'),
+ ('20000000-0000-0000-0000-0000000000a2','child','10000000-0000-0000-0000-0000000000b4','يوسف','m',extract(year from current_date)::int-7,:v1,'assessed');
+insert into memorization_ranges (student_id, kind, from_index, to_index, approved_by) values
+ ('20000000-0000-0000-0000-0000000000a1','approved',6200,6236,'10000000-0000-0000-0000-0000000000f0'),
+ ('20000000-0000-0000-0000-0000000000a2','approved',6200,6236,'10000000-0000-0000-0000-0000000000f0');
+select pg_temp.check(coalesce(array_length(eligibility_errors('20000000-0000-0000-0000-0000000000a1', :'h_kids'),1),0) = 0, 'girl aged 7 can join the mixed halaqa');
+select pg_temp.check(coalesce(array_length(eligibility_errors('20000000-0000-0000-0000-0000000000a2', :'h_kids'),1),0) = 0, 'boy aged 7 can join the mixed halaqa');
+select pg_temp.check(array_to_string(eligibility_errors(:'farah', :'h_kids'),',') like '%أقل من 14%', 'girl aged 15 cannot join the mixed halaqa');
+
 -- ── Views respect visibility ──
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false); set role authenticated;
 select pg_temp.check((select count(*) from student_overview) = 12, 'guardian overview shows his 12 students (2 + 10 test)');
