@@ -123,6 +123,7 @@ class _LoginScreenState extends State<LoginScreen> {
               controller: code,
               autofocus: true,
               keyboardType: TextInputType.number,
+              inputFormatters: const [LatinDigits()],
               textAlign: TextAlign.center,
               maxLength: 8,
               style: const TextStyle(fontSize: 24, letterSpacing: 8),
@@ -158,8 +159,16 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
   bool busy = false;
 
   Future<void> save() async {
-    if (name.text.trim().length < 2 || phone.text.trim().length < 10 || !place.ready) {
-      showMsg(context, 'اكتب الاسم ورقم الموبايل واختر قريتك', error: true);
+    final missing = [
+      if (name.text.trim().length < 2) 'الاسم',
+      if (phone.text.replaceAll(RegExp(r'\D'), '').length < 10) 'رقم الموبايل',
+      if (place.governorate == null) 'المحافظة',
+      if (place.missing && place.markazText.text.trim().length < 2) 'المركز أو المدينة',
+      if (place.missing && place.villageText.text.trim().length < 2) 'اسم القرية',
+      if (!place.missing && place.governorate != null && place.village == null) 'القرية',
+    ];
+    if (missing.isNotEmpty) {
+      showMsg(context, 'ناقص: ${missing.join('، ')}', error: true);
       return;
     }
     setState(() => busy = true);
@@ -170,7 +179,7 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
         'p_gender': gender,
         'p_village': place.missing ? null : place.village,
         'p_area': place.missing ? null : place.area,
-        'p_birth_year': int.tryParse(year.text),
+        'p_birth_year': int.tryParse(RegExp(r'(19|20)\d\d').firstMatch(year.text)?.group(0) ?? ''),
       });
       if (place.missing) await place.sendRequest();
     });
@@ -191,6 +200,7 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
           TextField(
             controller: phone,
             keyboardType: TextInputType.phone,
+            inputFormatters: const [LatinDigits()],
             textDirection: TextDirection.ltr,
             decoration: const InputDecoration(labelText: 'رقم الموبايل (واتساب)', hintText: '01012345678'),
           ),
@@ -208,6 +218,7 @@ class _CreateProfileScreenState extends State<CreateProfileScreen> {
           TextField(
               controller: year,
               keyboardType: TextInputType.number,
+              inputFormatters: const [LatinDigits()],
               decoration: const InputDecoration(labelText: 'سنة الميلاد (اختياري، مطلوبة لو هتدرس بنفسك)')),
           const SizedBox(height: 20),
           FilledButton(onPressed: busy ? null : save, child: const Text('إنشاء الحساب')),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../data/api.dart';
@@ -392,6 +393,7 @@ class _RangeSheetState extends State<_RangeSheet> {
                     child: TextField(
                         controller: a1,
                         keyboardType: TextInputType.number,
+                        inputFormatters: const [LatinDigits()],
                         decoration: const InputDecoration(labelText: 'آية'))),
               ]),
               const SizedBox(height: 10),
@@ -403,6 +405,7 @@ class _RangeSheetState extends State<_RangeSheet> {
                     child: TextField(
                         controller: a2,
                         keyboardType: TextInputType.number,
+                        inputFormatters: const [LatinDigits()],
                         decoration: const InputDecoration(labelText: 'آية'))),
               ]),
             ],
@@ -466,5 +469,30 @@ class RangeEditor extends StatelessWidget {
           ),
         ),
     ]);
+  }
+}
+
+
+/// Turns Arabic-Indic and Persian digits into 0-9 as the user types, so ٠١٢ works like 012.
+class LatinDigits extends TextInputFormatter {
+  const LatinDigits();
+  static String convert(String s) {
+    final b = StringBuffer();
+    for (final r in s.runes) {
+      if (r >= 0x0660 && r <= 0x0669) {
+        b.writeCharCode(0x30 + r - 0x0660);
+      } else if (r >= 0x06F0 && r <= 0x06F9) {
+        b.writeCharCode(0x30 + r - 0x06F0);
+      } else {
+        b.writeCharCode(r);
+      }
+    }
+    return b.toString();
+  }
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final t = convert(newValue.text);
+    return t == newValue.text ? newValue : newValue.copyWith(text: t);
   }
 }

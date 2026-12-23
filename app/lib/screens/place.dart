@@ -344,6 +344,7 @@ class _SupervisorFormScreenState extends State<SupervisorFormScreen> {
           TextField(
             controller: phone,
             keyboardType: TextInputType.phone,
+            inputFormatters: const [LatinDigits()],
             textDirection: TextDirection.ltr,
             decoration: const InputDecoration(labelText: 'رقم موبايله', hintText: '010xxxxxxxx'),
           ),

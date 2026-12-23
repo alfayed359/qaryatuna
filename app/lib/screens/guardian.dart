@@ -124,6 +124,7 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
                 child: TextField(
                     controller: year,
                     keyboardType: TextInputType.number,
+                    inputFormatters: const [LatinDigits()],
                     decoration: const InputDecoration(labelText: 'سنة الميلاد')),
               ),
             ]),

@@ -265,6 +265,7 @@ class _RegisterOnBehalfScreenState extends State<RegisterOnBehalfScreen> {
         TextField(
             controller: phone,
             keyboardType: TextInputType.phone,
+            inputFormatters: const [LatinDigits()],
             textDirection: TextDirection.ltr,
             decoration: const InputDecoration(labelText: 'رقم موبايله', hintText: '010xxxxxxxx')),
         const SizedBox(height: 10),
@@ -307,6 +308,7 @@ class _RegisterOnBehalfScreenState extends State<RegisterOnBehalfScreen> {
             child: TextField(
                 controller: childYear,
                 keyboardType: TextInputType.number,
+                inputFormatters: const [LatinDigits()],
                 decoration: const InputDecoration(labelText: 'سنة الميلاد')),
           ),
         ]),
