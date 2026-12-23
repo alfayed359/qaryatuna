@@ -251,7 +251,7 @@ class VillageManageScreen extends StatelessWidget {
           await villageAreas(v),
           await db
               .from('village_supervisors')
-              .select('role, profile_id, profile:profiles(full_name, phone)')
+              .select('role, profile_id, profile:profiles!village_supervisors_profile_id_fkey(full_name, phone)')
               .eq('village_id', v)
               .order('role'),
         ),
