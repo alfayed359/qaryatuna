@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -85,10 +86,18 @@ class _LoginScreenState extends State<LoginScreen> {
       err = null;
     });
     try {
-      await db.auth.verifyOTP(email: address, token: code.text.trim(), type: OtpType.email);
+      await db.auth
+          .verifyOTP(email: address, token: code.text.trim(), type: OtpType.email)
+          .timeout(const Duration(seconds: 25));
       if (mounted) Navigator.popUntil(context, (r) => r.isFirst);
+    } on TimeoutException {
+      if (db.auth.currentUser != null) {
+        if (mounted) Navigator.popUntil(context, (r) => r.isFirst);
+      } else if (mounted) {
+        setState(() => err = 'النت بطيء أو الصفحة مفتوحة جوه واتساب/فيسبوك. افتح الرابط في Chrome أو Safari وجرّب تاني.');
+      }
     } catch (x) {
-      setState(() => err = errorText(x));
+      if (mounted) setState(() => err = errorText(x));
     }
     if (mounted) setState(() => busy = false);
   }
