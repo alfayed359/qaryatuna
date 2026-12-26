@@ -1930,7 +1930,31 @@ revoke execute on function public.start_online_session(), public.end_online_sess
 grant execute on function public.start_online_session(), public.end_online_session() to authenticated;
 grant execute on all functions in schema public to service_role;
 
--- ═══════ setup/storage.sql ═══════
+-- ═══════ 20261201000900_guardians.sql ═══════
+-- قائمة أولياء الأمور لمشرف القرية (الاسم، الموبايل، الأبناء، الحلقات)
+create or replace function public.village_guardians(p_village int)
+returns table (guardian_id uuid, full_name text, phone text, children text, halaqas text)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not supervises(p_village) then
+    raise exception 'هذه القائمة لمشرفي القرية فقط';
+  end if;
+  return query
+  select g.id, g.full_name, g.phone,
+         string_agg(distinct s.full_name, ' ، ') ,
+         coalesce(string_agg(distinct h.name, ' ، '), '')
+  from students s
+  join profiles g on g.id = s.guardian_id
+  left join halaqa_students hs on hs.student_id = s.id and hs.left_at is null
+  left join halaqas h on h.id = hs.halaqa_id
+  where s.village_id = p_village and s.status <> 'stopped'
+  group by g.id, g.full_name, g.phone
+  order by g.full_name;
+end $$;
+revoke execute on function public.village_guardians(int) from anon, public;
+grant execute on function public.village_guardians(int) to authenticated;
+
+-- ═══════ storage.sql ═══════
 -- Storage for recorded recitations. Runs after the public schema (it uses its functions).
 -- Files: bucket "recitations", path <student_id>/<file>. Private: read through signed links only.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

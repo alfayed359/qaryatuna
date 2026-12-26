@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../data/api.dart';
 import '../ui/widgets.dart';
@@ -271,6 +272,15 @@ class VillageManageScreen extends StatelessWidget {
               }
             },
           ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.contact_phone_outlined),
+              title: const Text('أولياء الأمور'),
+              subtitle: const Text('أرقام الموبايل مع زرار اتصال وواتساب'),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => GuardiansScreen(village: v))),
+            ),
+          ),
           const Section('المشرفون'),
           for (final x in d.$2)
             Card(
@@ -510,4 +520,83 @@ Future<String?> askLine(BuildContext context, String title, [String hint = '']) 
       ],
     ),
   );
+}
+
+
+/// Guardians of the village with call / WhatsApp buttons (village supervisors only).
+class GuardiansScreen extends StatefulWidget {
+  final int village;
+  const GuardiansScreen({super.key, required this.village});
+  @override
+  State<GuardiansScreen> createState() => _GuardiansScreenState();
+}
+
+class _GuardiansScreenState extends State<GuardiansScreen> {
+  String q = '';
+
+  static String local(String p) => p.startsWith('+20') ? '0${p.substring(3)}' : p;
+
+  Future<void> open(BuildContext context, String url) async {
+    final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذّر الفتح على هذا الجهاز')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('أولياء الأمور')),
+      body: Loader<List<Rec>>(
+        load: () async => List<Rec>.from(await db.rpc('village_guardians', params: {'p_village': widget.village})),
+        builder: (context, all, reload) {
+          final list = all
+              .where((g) => q.isEmpty || '${g['full_name']} ${g['children']} ${local(asStr(g['phone']))}'.contains(q))
+              .toList();
+          return Body([
+            Text('العدد: ${all.length}'),
+            const SizedBox(height: 8),
+            TextField(
+              decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'ابحث بالاسم أو اسم الطالب أو الرقم'),
+              inputFormatters: [LatinDigits()],
+              onChanged: (t) => setState(() => q = t.trim()),
+            ),
+            const SizedBox(height: 8),
+            if (all.isEmpty) const Text('لا يوجد أولياء أمور مسجّلون في القرية بعد.'),
+            for (final g in list)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(asStr(g['full_name']), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                    const SizedBox(height: 4),
+                    SelectableText(local(asStr(g['phone'])), textDirection: TextDirection.ltr),
+                    Text('الأبناء: ${asStr(g['children'])}'),
+                    if (asStr(g['halaqas']).isNotEmpty) Text('الحلقة: ${asStr(g['halaqas'])}'),
+                    const SizedBox(height: 8),
+                    Row(children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.call),
+                          label: const Text('اتصال'),
+                          onPressed: () => open(context, 'tel:${asStr(g['phone'])}'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.icon(
+                          icon: const Icon(Icons.chat),
+                          label: const Text('واتساب'),
+                          onPressed: () => open(context, 'https://wa.me/${asStr(g['phone']).replaceAll('+', '')}'),
+                        ),
+                      ),
+                    ]),
+                  ]),
+                ),
+              ),
+          ]);
+        },
+      ),
+    );
+  }
 }
