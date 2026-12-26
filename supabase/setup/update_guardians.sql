@@ -1,10 +1,10 @@
--- قائمة أولياء الأمور لمشرف القرية (الاسم، الموبايل، الأبناء، الحلقات)
+-- قائمة أولياء الأمور (للمدير العام فقط) (الاسم، الموبايل، الأبناء، الحلقات)
 create or replace function public.village_guardians(p_village int)
 returns table (guardian_id uuid, full_name text, phone text, children text, halaqas text)
 language plpgsql stable security definer set search_path = public as $$
 begin
-  if not supervises(p_village) then
-    raise exception 'هذه القائمة لمشرفي القرية فقط';
+  if not is_admin() then
+    raise exception 'أرقام أولياء الأمور للمدير العام فقط';
   end if;
   return query
   select g.id, g.full_name, g.phone,

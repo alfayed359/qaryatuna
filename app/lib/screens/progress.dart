@@ -510,7 +510,7 @@ class AlertsScreen extends StatelessWidget {
                         Tag.bad(alertLabels[a['kind']] ?? asStr(a['kind'])),
                       ]),
                       KV('التفاصيل', asStr(a['detail'])),
-                      KV('ولي الأمر', '${g['full_name'] ?? ''} • ${g['phone'] ?? ''}'),
+                      KV('ولي الأمر', AppSession.instance.isAdmin ? '${g['full_name'] ?? ''} • ${g['phone'] ?? ''}' : '${g['full_name'] ?? ''}'),
                       Align(
                         alignment: AlignmentDirectional.centerEnd,
                         child: TextButton(

@@ -226,7 +226,7 @@ class _ApplicationCard extends StatelessWidget {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(asStr(p['full_name']), style: const TextStyle(fontWeight: FontWeight.w800)),
-                Text('${a['teacher_gender'] == 'f' ? 'محفّظة' : 'محفّظ'} • واتساب: ${p['phone']}',
+                Text('${a['teacher_gender'] == 'f' ? 'محفّظة' : 'محفّظ'}${AppSession.instance.isAdmin ? ' • واتساب: ${p['phone']}' : ''}',
                     textDirection: TextDirection.rtl, style: const TextStyle(color: Colors.black54)),
               ]),
             ),

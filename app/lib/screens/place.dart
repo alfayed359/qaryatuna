@@ -272,7 +272,7 @@ class VillageManageScreen extends StatelessWidget {
               }
             },
           ),
-          Card(
+          if (s.isAdmin) Card(
             child: ListTile(
               leading: const Icon(Icons.contact_phone_outlined),
               title: const Text('أولياء الأمور'),
@@ -286,7 +286,7 @@ class VillageManageScreen extends StatelessWidget {
             Card(
               child: ListTile(
                 title: Text(asStr((x['profile'] as Map?)?['full_name'])),
-                subtitle: Text('${roleLabels[x['role']]} • ${(x['profile'] as Map?)?['phone'] ?? ''}'),
+                subtitle: Text(s.isAdmin ? '${roleLabels[x['role']]} • ${(x['profile'] as Map?)?['phone'] ?? ''}' : '${roleLabels[x['role']]}'),
                 trailing: asStr(x['profile_id']) == s.profileId
                     ? null
                     : IconButton(

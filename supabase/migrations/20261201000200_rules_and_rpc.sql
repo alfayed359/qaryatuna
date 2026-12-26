@@ -147,8 +147,7 @@ begin
   select * into b from age_bands where id = h.age_band_id;
   if age < b.min_age or age > b.max_age then e := array_append(e, ('الفئة العمرية للحلقة ' || b.name)); end if;
   lvl := student_level_id(s.id);
-  if lvl is null then e := array_append(e, 'الطالب لم يُقيَّم بعد');
-  elsif lvl <> h.level_id then e := array_append(e, 'مستوى الطالب مختلف عن مستوى الحلقة'); end if;
+  if lvl is null then e := array_append(e, 'الطالب لم يُقيَّم بعد'); end if;  -- المستوى ليس شرطاً: الحلقة تضم مستويات مختلفة
   select count(*) into n from halaqa_students where halaqa_id = h.id and left_at is null and student_id <> s.id;
   if n >= h.capacity then e := array_append(e, ('الحلقة مكتملة ' || h.capacity || '/' || h.capacity)); end if;
   return e;
